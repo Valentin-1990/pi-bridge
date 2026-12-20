@@ -50,3 +50,16 @@ def require_auth(request: Request) -> None:
     # захист від CSRF: зміни лише з нашої сторінки (заголовок ставить app.js)
     if request.method not in ("GET", "HEAD") and request.headers.get("x-requested-with") != "pibridge":
         raise HTTPException(403, "CSRF")
+
+
+def ws_allowed(ws) -> bool:
+    """WebSocket: та сама сесія, що й у сторінки, і запит саме з нашої сторінки (Origin = Host)."""
+    tok = ws.cookies.get(COOKIE)
+    exp = _sessions.get(tok or "")
+    if not exp or exp < time.time():
+        return False
+    origin = ws.headers.get("origin", "")
+    origin_host = origin.split("://", 1)[-1]
+    # tailscale serve (HTTPS) може передати справжнє ім'я в X-Forwarded-Host; браузер не дає сторонній сторінці його підмінити
+    hosts = {ws.headers.get("host", ""), ws.headers.get("x-forwarded-host", "")} - {""}
+    return bool(origin_host) and origin_host in hosts

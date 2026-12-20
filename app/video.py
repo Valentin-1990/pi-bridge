@@ -21,9 +21,9 @@ _guard = threading.Lock()
 def _fake_info(name: str, idx: int) -> dict:
     if idx == 0:
         return {"available": True, "codec": "H264", "width": 1280, "height": 720, "readers": 1,
-                "inbound_bytes": 48_000_000, "source": "rpiCameraSource"}
+                "inbound_bytes": 48_000_000, "source": "rpiCameraSource", "audio": None}
     return {"available": True, "codec": "H265", "width": 1920, "height": 1080, "readers": 0,
-            "inbound_bytes": 91_000_000, "source": "rtspSource"}
+            "inbound_bytes": 91_000_000, "source": "rtspSource", "audio": "G711"}
 
 
 def info(name: str, ports: VideoPorts, idx: int = 0) -> dict:
@@ -47,6 +47,14 @@ def info(name: str, ports: VideoPorts, idx: int = 0) -> dict:
         if (t.get("codec") or "").upper() in ("H264", "H265", "MJPEG", "AV1", "VP8", "VP9", "MPEG-4 VIDEO"):
             video = t
             break
+    audio = next((t for t in p.get("tracks2") or []
+                  if (t.get("codec") or "").upper() in ("G711", "OPUS", "MPEG-4 AUDIO", "AAC", "G722", "LPCM", "MPEG-1/2 AUDIO", "AC-3")), None)
+    if audio is None:  # старіші версії: назви доріжок
+        audio_lbl = next((x for x in (p.get("tracks") or []) if isinstance(x, str)
+                          and x.upper().replace(" ", "") in ("G711", "OPUS", "MPEG-4AUDIO", "AAC", "G722", "LPCM")), None)
+        res["audio"] = audio_lbl
+    else:
+        res["audio"] = audio.get("codec")
     if video:
         res["codec"] = video.get("codec", "").upper()
         props = video.get("codecProps") or {}

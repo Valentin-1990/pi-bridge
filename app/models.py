@@ -117,6 +117,7 @@ class CameraSettings(BaseModel):
 
 class TailscaleSettings(BaseModel):
     hostname: str = Field("", pattern=HOSTNAME)
+    https: bool = False       # HTTPS через tailscale serve (потрібно браузеру для мікрофона)
     ssh: bool = True          # Tailscale SSH: доступ до консолі Pi без відкритого порту 22
     accept_dns: bool = False  # не чіпати DNS на борту (стабільніше на LTE)
 
@@ -181,6 +182,14 @@ class NetworkSettings(BaseModel):
         return self
 
 
+class AudioSettings(BaseModel):
+    """USB-звукова карта на Pi: динаміки для голосу з НС."""
+    enabled: bool = False
+    card: str = Field("", pattern=r"^[A-Za-z0-9_]{0,32}$")   # ALSA id карти, напр. "Device"
+    volume: int = Field(80, ge=0, le=100)
+    talk_from_tailnet: bool = True   # дозволити надсилати звук у динаміки з пристроїв Tailscale (ffmpeg/OBS)
+
+
 class PasswordChange(BaseModel):
     old_password: str
     new_password: str = Field(min_length=8, max_length=128)
@@ -197,5 +206,6 @@ class Settings(BaseModel):
         cameras=[Camera(name="cam1", type="csi")]))
     tailscale: TailscaleSettings = Field(default_factory=TailscaleSettings)
     network: NetworkSettings = Field(default_factory=NetworkSettings)
+    audio: AudioSettings = Field(default_factory=AudioSettings)
     password_hash: str = ""
     telemetry_port: Optional[int] = 14555

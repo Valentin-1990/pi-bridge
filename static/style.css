@@ -42,3 +42,6 @@ a.btnlink{display:inline-block;padding:7px 12px;border-radius:6px;border:1px sol
 .preview img{width:100%;height:100%;object-fit:contain} .preview .pmsg{padding:12px;text-align:center}
 .vinfo{margin-top:6px} .vwarn{margin-top:4px}
 button.seg.on{background:var(--acc);border-color:var(--acc);color:#fff}
+button.talk{padding:14px 22px;font-size:16px;user-select:none;touch-action:none} button.talk.on{background:var(--bad)}
+.meter{height:6px;background:#0b0f13;border-radius:3px;margin:10px 0 6px;overflow:hidden} .meter div{height:100%;width:0;background:var(--ok);transition:width .08s}
+.aurow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px} .aurow audio{height:32px}

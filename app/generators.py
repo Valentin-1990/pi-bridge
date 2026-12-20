@@ -56,7 +56,7 @@ def _camera_path(c: Camera) -> list[str]:
                else f"-c:v libx264 -preset ultrafast -tune zerolatency -b:v {c.bitrate_kbps}k")
         cmd = (f"ffmpeg -nostdin -f v4l2 -framerate {c.fps} -video_size {c.width}x{c.height} "
                f"-i {c.device} -pix_fmt yuv420p {enc} -g {c.fps} -bf 0 "
-               f"-f rtsp rtsp://localhost:$RTSP_PORT/$MTX_PATH")
+               f"-f rtsp -rtsp_transport tcp rtsp://localhost:$RTSP_PORT/$MTX_PATH")
         lines += [f"    runOnInit: {_q(cmd)}", "    runOnInitRestart: yes"]
     else:  # rtsp (IP-камера)
         # Камера в локальній мережі: тягнемо потік постійно — НС підключається миттєво,
@@ -76,11 +76,36 @@ def mediamtx_conf(s: Settings) -> str:
         "hls: no", "rtmp: no",
         *(["srt: yes", f"srtAddress: :{pt.srt}"] if pt.srt else ["srt: no"]),
         "api: yes", f"apiAddress: 127.0.0.1:{pt.api}",
+        *_auth(s),
         "paths:",
     ]
     cams = [c for c in s.cameras.cameras if c.enabled]
     for c in cams:
         out += _camera_path(c)
-    if not cams:
+    a = s.audio
+    if a.enabled and a.card:
+        # Голос з НС → USB-динаміки Pi: хто опублікував потік talk, того й чути.
+        play = (f"ffmpeg -nostdin -loglevel error -fflags nobuffer -flags low_delay -rtsp_transport tcp "
+                f"-i rtsp://localhost:$RTSP_PORT/$MTX_PATH -vn -af aresample=async=1 "
+                f"-f alsa plughw:CARD={a.card},DEV=0")
+        out += [f"  {TALK_PATH}:", "    source: publisher", f"    runOnReady: {_q(play)}", "    runOnReadyRestart: yes"]
+    if not cams and not (a.enabled and a.card):
         out += ["  all_others:"]
     return "\n".join(out) + "\n"
+
+
+TALK_PATH = "talk"
+
+
+def _auth(s: Settings) -> list[str]:
+    """Хто що може. Дивитися відео — будь-хто з мережі (як і раніше).
+    Публікувати — лише сам Pi (USB-камери, голос із браузера через pi-bridge),
+    а в динаміки (talk) — ще й пристрої з мережі Tailscale, якщо дозволено."""
+    out = ["authInternalUsers:",
+           "  - user: any", "    ips: []", "    permissions:", "      - action: read", "      - action: playback",
+           "  - user: any", "    ips: ['127.0.0.1', '::1']", "    permissions:",
+           "      - action: publish", "      - action: api", "      - action: metrics", "      - action: pprof"]
+    if s.audio.enabled and s.audio.talk_from_tailnet:
+        out += ["  - user: any", "    ips: ['100.64.0.0/10', 'fd7a:115c:a1e0::/48']", "    permissions:",
+                "      - action: publish", f"        path: {TALK_PATH}"]
+    return out

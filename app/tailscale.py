@@ -133,3 +133,38 @@ def logout() -> tuple[int, str]:
 
 def ping(ip: str) -> tuple[int, str]:
     return _run(["ping", "--c=3", "--timeout=3s", ip], 20)
+
+
+# ---------------------------------------------------------------- HTTPS через tailscale serve
+HTTPS_PORT, WEBRTC_HTTPS_PORT = 443, 8443
+
+
+def serve_status() -> dict:
+    """Чи вмикнено HTTPS-доступ (tailscale serve) до веб-інтерфейсу."""
+    if DRY_RUN:
+        return {"https": False}
+    code, out = _run(["serve", "status", "--json"], 8)
+    try:
+        web = (json.loads(out) or {}).get("Web") or {} if code == 0 else {}
+    except json.JSONDecodeError:
+        web = {}
+    return {"https": any(k.endswith(f":{HTTPS_PORT}") for k in web),
+            "webrtc_https": any(k.endswith(f":{WEBRTC_HTTPS_PORT}") for k in web)}
+
+
+def serve_set(on: bool, web_port: int, webrtc_port: int) -> tuple[int, str]:
+    """HTTPS-адреса https://<ім'я>.<tailnet>.ts.net з дійсним сертифікатом.
+    Потрібна браузеру, щоб дати доступ до мікрофона (голос у динаміки)."""
+    if on:
+        c1, o1 = _run(["serve", "--bg", f"--https={HTTPS_PORT}", str(web_port)], 30)
+        if c1 != 0:
+            hint = ""
+            if "https" in o1.lower() or "cert" in o1.lower():
+                hint = ("\nУвімкніть HTTPS-сертифікати в admin console Tailscale: DNS → HTTPS Certificates "
+                        "(і MagicDNS), потім спробуйте ще раз.")
+            return c1, o1 + hint
+        c2, o2 = _run(["serve", "--bg", f"--https={WEBRTC_HTTPS_PORT}", str(webrtc_port)], 30)
+        return c2, o1 + "\n" + o2
+    c1, o1 = _run(["serve", f"--https={HTTPS_PORT}", "off"], 15)
+    c2, o2 = _run(["serve", f"--https={WEBRTC_HTTPS_PORT}", "off"], 15)
+    return 0, (o1 + "\n" + o2).strip()

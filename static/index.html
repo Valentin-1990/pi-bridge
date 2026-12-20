@@ -24,6 +24,7 @@
     <button data-tab="status" class="active">Стан</button>
     <button data-tab="mavlink">MAVLink</button>
     <button data-tab="cameras">Камери</button>
+    <button data-tab="audio">Звук</button>
     <button data-tab="net">Мережа</button>
     <button data-tab="vpn">Tailscale</button>
     <button data-tab="system">Система</button>
@@ -104,7 +105,48 @@
       WebRTC у браузері: <code>http://&lt;IP Pi&gt;:<span class="p-webrtc">8889</span>/&lt;назва&gt;</code><br>
       <span class="p-srt-row">SRT (краще для поганих каналів): <code>srt://&lt;IP Pi&gt;:<span class="p-srt">8890</span>?streamid=read:&lt;назва&gt;</code><br></span>
       Напряму з камери (якщо її підмережа додана у вкладці «Мережа» з позначкою Tailscale): її власна адреса, напр. <code>rtsp://192.168.144.101:554/...</code>.<br>
+      <b>QGroundControl:</b> Application Settings → General → Video → Source: «RTSP Video Stream», URL
+      <code>rtsp://&lt;Tailscale-IP Pi&gt;:<span class="p-rtsp">8554</span>/&lt;назва&gt;</code>. Звук QGC не відтворює — для нього вкладка «Звук».<br>
       Через LTE краще дивитися через Pi: камера віддає один потік, і канал не забивається кількома копіями.</p>
+    </div>
+  </section>
+
+  <!-- ЗВУК -->
+  <section id="tab-audio" class="hidden">
+    <div class="card">
+      <h3>Звукова карта Pi (динаміки)</h3>
+      <div class="form">
+        <label class="chk"><input type="checkbox" id="auOn"> Увімкнути звук на Pi</label>
+        <label>Карта<select id="auCard"></select></label>
+        <label><span>Гучність: <b id="auVolTxt">80</b>%</span><input type="range" id="auVol" min="0" max="100" step="5"></label>
+        <label class="chk"><input type="checkbox" id="auTs"> Дозволити говорити в динаміки з будь-якого пристрою Tailscale (RTSP/SRT, напр. ffmpeg/OBS на НС)</label>
+      </div>
+      <p id="auProblem" class="warnTxt small"></p>
+      <div class="row" style="margin-top:10px"><button id="auSave">Зберегти</button>
+        <button class="ghost" id="auTest">Тест динаміків</button></div>
+      <pre id="auOut" class="log small hidden"></pre>
+    </div>
+    <div class="card">
+      <h3>Говорити в динаміки (з цього браузера)</h3>
+      <p id="ptHttps" class="warnTxt hidden">Браузер дає доступ до мікрофона лише на захищеній сторінці (HTTPS).
+        Увімкніть «HTTPS-адреса» у вкладці Tailscale і відкрийте веб-інтерфейс за адресою <code>https://…ts.net</code>.</p>
+      <div class="row"><button id="ptt" class="talk">🎙 Утримуйте, щоб говорити</button>
+        <label class="chk"><input type="checkbox" id="pttLatch" style="width:auto"> Перемикач (натиснув — говорить, ще раз — стоп)</label></div>
+      <div class="meter"><div id="pttLevel"></div></div>
+      <div id="pttMsg" class="small muted"></div>
+    </div>
+    <div class="card">
+      <h3>Слухати мікрофон камери</h3>
+      <p class="muted">Звук іде з потоку камери (увімкніть аудіо в налаштуваннях самої IP-камери: Аудіо/Audio, кодек AAC або G.711).
+        QGroundControl звук з відео не відтворює, тому слухайте тут, поруч із QGC.</p>
+      <div id="auCams"></div>
+    </div>
+    <div class="card">
+      <h3>Голос із НС без браузера (ffmpeg / OBS)</h3>
+      <p class="muted">Windows, ffmpeg (назву мікрофона дивіться командою <code>ffmpeg -list_devices true -f dshow -i dummy</code>):</p>
+      <pre class="log small" id="auCmd"></pre>
+      <p class="muted">У динаміки відтворюється потік <code>talk</code>: публікувати його може лише цей браузер (через Pi) і,
+        якщо дозволено вище, пристрої вашої мережі Tailscale.</p>
     </div>
   </section>
 
@@ -181,7 +223,9 @@
         <label>Ім'я Pi в мережі (hostname)<input id="tsHost" placeholder="drone-pi"></label>
         <label class="chk"><input type="checkbox" id="tsSsh"> Tailscale SSH (консоль Pi без відкритого порту 22)</label>
         <label class="chk"><input type="checkbox" id="tsDns"> Використовувати DNS Tailscale (MagicDNS)</label>
+        <label class="chk"><input type="checkbox" id="tsHttps"> HTTPS-адреса (tailscale serve): потрібна для мікрофона в браузері</label>
       </div>
+      <p id="tsHttpsLink" class="small"></p>
       <div class="row" style="margin-top:10px"><button id="tsSave">Зберегти</button>
         <button class="danger" id="tsLogout">Вийти з Tailscale</button></div>
       <pre id="tsOut" class="log small hidden"></pre>

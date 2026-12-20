@@ -16,7 +16,7 @@ ARCH="$(uname -m)"; [ "$ARCH" = "aarch64" ] && MTX_ARCH=arm64 || MTX_ARCH=armv7
 echo "== Пакети"
 apt-get update
 apt-get install -y python3-venv python3-dev git meson ninja-build pkg-config gcc g++ \
-                   ffmpeg curl jq
+                   ffmpeg curl jq alsa-utils
 
 echo "== mavlink-router"
 if ! command -v mavlink-routerd >/dev/null; then

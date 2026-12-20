@@ -251,7 +251,8 @@ function camCard(c = { name: "cam" + ($("camList").children.length + 1), enabled
       box.querySelector(".snap").classList.add("hidden");
       box.querySelector(".pmsg").textContent = "";
       const f = document.createElement("iframe");
-      f.src = `${location.protocol}//${location.hostname}:${cfg?.cameras.ports.webrtc || 8889}/${encodeURIComponent(q("name").value)}/`;
+      const wport = location.protocol === "https:" ? 8443 : cfg?.cameras.ports.webrtc || 8889;
+      f.src = `${location.protocol}//${location.hostname}:${wport}/${encodeURIComponent(q("name").value)}/`;
       f.allow = "autoplay"; box.appendChild(f);
     }
   };
@@ -316,7 +317,7 @@ async function camStatus() {
     const inf = d.querySelector(".vinfo"), w = d.querySelector(".vwarn");
     if (!x) { inf.textContent = ""; w.textContent = ""; return; }
     if (!x.available) { inf.innerHTML = `<span class="bad">✗ потоку немає</span>`; w.textContent = x.error || "Камера не віддає відео: перевірте живлення, мережу, RTSP URL і пароль."; return; }
-    inf.innerHTML = `<span class="ok">✓ потік є</span> · ${esc(x.codec || "?")}${x.width ? ` ${x.width}×${x.height}` : ""} · глядачів: ${x.readers ?? 0}`;
+    inf.innerHTML = `<span class="ok">✓ потік є</span> · ${esc(x.codec || "?")}${x.width ? ` ${x.width}×${x.height}` : ""} · ${x.audio ? "звук " + esc(x.audio) : "без звуку"} · глядачів: ${x.readers ?? 0}`;
     w.textContent = x.codec === "H265"
       ? "Камера віддає H.265. «Кадри» і QGroundControl/VLC його показують, а «Живе відео» в браузері зазвичай ні. Для живого відео в браузері перемкніть камеру на H.264 (її веб-інтерфейс → Відео → Кодування) або візьміть другий потік."
       : "";
@@ -325,6 +326,160 @@ async function camStatus() {
 setInterval(camStatus, 3000);
 document.querySelector('#tabs [data-tab="cameras"]').addEventListener("click", () => { camStatus(); runSnapshots(); });
 document.addEventListener("visibilitychange", () => { if (camsVisible()) runSnapshots(); });
+
+// ---------- Звук ----------
+async function loadAudio() {
+  let st; try { st = await api("GET", "/api/audio"); } catch { return; }
+  const a = cfg.audio, sel = $("auCard");
+  const opts = st.cards.map((c) => `<option value="${esc(c.id)}">${esc(c.id)} — ${esc(c.name)}${c.usb ? " (USB)" : ""}</option>`);
+  if (a.card && !st.cards.some((c) => c.id === a.card)) opts.unshift(`<option value="${esc(a.card)}">${esc(a.card)} — не підключена!</option>`);
+  sel.innerHTML = opts.join("") || `<option value="">звукових карт не знайдено</option>`;
+  sel.value = a.card || (st.cards.find((c) => c.usb) || st.cards[0] || {}).id || "";
+  $("auOn").checked = a.enabled; $("auTs").checked = a.talk_from_tailnet;
+  $("auVol").value = st.volume_now ?? a.volume; $("auVolTxt").textContent = $("auVol").value;
+  $("auProblem").textContent = a.enabled ? (st.problem || "") : "";
+  const host = (location.hostname.match(/^[\d.]+$/) ? location.hostname : "<Tailscale-IP Pi>"), port = cfg.cameras.ports.rtsp;
+  $("auCmd").textContent =
+    `ffmpeg -f dshow -i audio="Мікрофон (Realtek Audio)" -ac 1 -c:a libopus -b:a 32k -application voip ^\n  -f rtsp -rtsp_transport tcp rtsp://${host}:${port}/${st.talk_path}\n\n` +
+    `Linux:  ffmpeg -f pulse -i default -ac 1 -c:a libopus -b:a 32k -f rtsp -rtsp_transport tcp rtsp://${host}:${port}/${st.talk_path}\n` +
+    `OBS: Налаштування → Трансляція → Сервіс «WHIP», сервер http://${host}:${cfg.cameras.ports.webrtc}/${st.talk_path}/whip` +
+    (cfg.cameras.ports.srt ? `\nSRT (краще для поганого LTE): ... -f mpegts "srt://${host}:${cfg.cameras.ports.srt}?streamid=publish:${st.talk_path}&latency=200000"` : "");
+  $("ptHttps").classList.toggle("hidden", window.isSecureContext);
+  $("ptt").disabled = !window.isSecureContext || !navigator.mediaDevices;
+  renderListen();
+}
+$("auVol").oninput = () => $("auVolTxt").textContent = $("auVol").value;
+$("auSave").onclick = () => save("auOut", "/api/config/audio", { enabled: $("auOn").checked, card: $("auCard").value,
+  volume: +$("auVol").value, talk_from_tailnet: $("auTs").checked })
+  .then(async () => { cfg = await api("GET", "/api/config"); loadAudio(); });
+$("auTest").onclick = async () => {
+  const out = $("auOut"); out.classList.remove("hidden"); out.className = "log small"; out.textContent = "Грає тестовий сигнал…";
+  try { const r = await api("POST", "/api/audio/test"); out.textContent = (r.ok ? "✓ " : "✗ ") + (r.output || "Чути два тони?"); out.classList.add(r.ok ? "ok" : "bad"); }
+  catch (e) { out.textContent = "✗ " + e.message; out.classList.add("bad"); }
+};
+let camAudio = {};
+async function renderListen() {
+  try { camAudio = (await api("GET", "/api/cameras/status")).cameras; } catch {}
+  const cams = cfg.cameras.cameras.filter((c) => c.enabled);
+  const box = $("auCams");
+  if (box.querySelector("audio")) return;  // не перемальовувати, поки щось грає
+  box.innerHTML = cams.map((c) => {
+    const x = camAudio[c.name] || {};
+    const info = !x.available ? `<span class="bad">потоку немає</span>` : x.audio ? `<span class="ok">звук: ${esc(x.audio)}</span>`
+      : `<span class="warnTxt">у потоці немає звуку — увімкніть аудіо в налаштуваннях камери</span>`;
+    return `<div class="aurow"><b>${esc(c.name)}</b> <span class="small">${info}</span>
+      <button class="ghost" data-listen="${esc(c.name)}" ${x.audio ? "" : "disabled"}>▶ Слухати</button></div>`;
+  }).join("") || `<p class="muted">Камер не додано.</p>`;
+  box.querySelectorAll("[data-listen]").forEach((b) => b.onclick = () => {
+    const name = b.dataset.listen, row = b.parentElement, old = row.querySelector("audio");
+    if (old) { old.stopListen(); b.textContent = "▶ Слухати"; return; }
+    const au = document.createElement("audio");
+    au.dataset.cam = name; au.controls = true;
+    row.appendChild(au); b.textContent = "⏹ Стоп";
+    listen(au, `/api/audio/listen/${encodeURIComponent(name)}?t=${Date.now()}`, () => { b.textContent = "▶ Слухати"; });
+  });
+}
+// MP3-потік через MediaSource: звук із затримкою < 1 с (звичайний <audio src> чекає ~5 с буфера і відстає)
+function listen(au, url, onEnd) {
+  const ac = new AbortController();
+  let stopped = false;
+  au.stopListen = () => { if (stopped) return; stopped = true; ac.abort(); au.pause(); au.removeAttribute("src"); au.load(); au.remove(); onEnd(); };
+  au.onerror = () => au.stopListen();
+  if (!(window.MediaSource && MediaSource.isTypeSupported("audio/mpeg"))) { au.src = url; au.play().catch(() => {}); return; }
+  const ms = new MediaSource();
+  au.src = URL.createObjectURL(ms);
+  ms.addEventListener("sourceopen", async () => {
+    URL.revokeObjectURL(au.src);
+    const sb = ms.addSourceBuffer("audio/mpeg"); sb.mode = "sequence";
+    const queue = [];
+    const pump = () => {
+      if (sb.updating || stopped) return;
+      const end = sb.buffered.length ? sb.buffered.end(sb.buffered.length - 1) : 0;
+      if (end - au.currentTime > 1.2) au.currentTime = end - 0.3;       // наздогнати живий звук
+      else if (end > 40 && sb.buffered.start(0) < end - 30) { sb.remove(0, end - 20); return; }  // не копити пам'ять
+      if (queue.length) sb.appendBuffer(queue.length > 1 ? concat(queue.splice(0)) : queue.shift());
+    };
+    sb.addEventListener("updateend", () => { pump(); if (au.paused && sb.buffered.length) au.play().catch(() => {}); });
+    try {
+      const r = await fetch(url, { signal: ac.signal, credentials: "same-origin" });
+      if (!r.ok) throw new Error();
+      const rd = r.body.getReader();
+      for (;;) { const { value, done } = await rd.read(); if (done) break; queue.push(value); pump(); }
+    } catch {}
+    au.stopListen();
+  }, { once: true });
+}
+const concat = (arr) => { const out = new Uint8Array(arr.reduce((n, a) => n + a.length, 0)); let o = 0; for (const a of arr) { out.set(a, o); o += a.length; } return out; };
+document.querySelector('#tabs [data-tab="audio"]').addEventListener("click", loadAudio);
+
+// натисни-і-говори: мікрофон браузера → WebSocket → Pi → потік talk → USB-карта
+let talk = null;
+const pttMsg = (t, cls = "muted") => { $("pttMsg").textContent = t; $("pttMsg").className = "small " + cls; };
+async function talkStart() {
+  if (talk) return;
+  talk = { stopping: false };
+  const me = talk;
+  $("ptt").classList.add("on"); pttMsg("Підключення…");
+  try {
+    me.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    if (me.stopping) throw new Error("");
+    const webm = window.MediaRecorder && MediaRecorder.isTypeSupported("audio/webm;codecs=opus");
+    me.ctx = new AudioContext();
+    const src = me.ctx.createMediaStreamSource(me.stream);
+    const an = me.ctx.createAnalyser(); an.fftSize = 512; src.connect(an);
+    const buf = new Uint8Array(an.fftSize);
+    me.meter = setInterval(() => { an.getByteTimeDomainData(buf); let m = 0; for (const v of buf) m = Math.max(m, Math.abs(v - 128));
+      $("pttLevel").style.width = Math.min(100, m / 1.28 * 1.5) + "%"; }, 80);
+    me.ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/audio/talk`);
+    me.ws.binaryType = "arraybuffer";
+    await new Promise((ok, bad) => { me.ws.onopen = ok; me.ws.onerror = () => bad(new Error("Немає з'єднання з Pi")); me.ws.onclose = (e) => bad(new Error(e.code === 4401 ? "Сеанс завершено — увійдіть знову" : "З'єднання закрито")); });
+    const rate = 16000;
+    me.ws.send(JSON.stringify({ format: webm ? "webm" : "pcm", rate: webm ? 48000 : rate }));
+    await new Promise((ok, bad) => { me.ws.onmessage = (e) => { const m = JSON.parse(e.data); m.ok ? ok() : bad(new Error(m.error || "Pi відмовив")); }; me.ws.onclose = () => bad(new Error("З'єднання закрито")); });
+    me.ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.done) pttMsg(m.error ? "✗ " + m.error : `Передано ${bytes(m.bytes)}`, m.error ? "bad" : "muted"); };
+    me.ws.onclose = () => { if (!me.stopping) { pttMsg("З'єднання з Pi втрачено", "bad"); talkStop(); } };
+    if (me.stopping) throw new Error("");
+    if (webm) {
+      me.rec = new MediaRecorder(me.stream, { mimeType: "audio/webm;codecs=opus", audioBitsPerSecond: 32000 });
+      me.rec.ondataavailable = (e) => { if (e.data.size && me.ws.readyState === 1) e.data.arrayBuffer().then((b) => me.ws.send(b)); };
+      me.rec.onstop = () => setTimeout(() => me.ws.readyState === 1 && me.ws.send("stop"), 150);
+      me.rec.start(100);
+    } else {  // Safari: сирий PCM 16 біт
+      const proc = me.ctx.createScriptProcessor(4096, 1, 1), ratio = me.ctx.sampleRate / rate;
+      src.connect(proc); proc.connect(me.ctx.destination);
+      proc.onaudioprocess = (e) => {
+        const inp = e.inputBuffer.getChannelData(0), n = Math.floor(inp.length / ratio), out = new Int16Array(n);
+        for (let i = 0; i < n; i++) out[i] = Math.max(-1, Math.min(1, inp[Math.floor(i * ratio)])) * 0x7fff;
+        if (me.ws.readyState === 1) me.ws.send(out.buffer);
+      };
+      me.proc = proc;
+    }
+    pttMsg("🔴 Говоріть — вас чути з динаміків Pi", "ok");
+  } catch (e) {
+    if (e.message) pttMsg(e.name === "NotAllowedError" ? "Браузер не дав доступу до мікрофона" : e.message, "bad");
+    talkStop(true);
+  }
+}
+function talkStop(failed) {
+  const me = talk; if (!me) return;
+  me.stopping = true; talk = null;
+  $("ptt").classList.remove("on"); $("pttLevel").style.width = "0";
+  clearInterval(me.meter);
+  if (me.rec && me.rec.state !== "inactive") me.rec.stop();
+  else if (me.ws && me.ws.readyState === 1) me.ws.send("stop");
+  me.proc?.disconnect();
+  me.stream?.getTracks().forEach((t) => t.stop());
+  me.ctx?.close();
+  if (!failed) pttMsg("Зупинено");
+}
+{
+  const b = $("ptt");
+  const down = (e) => { e.preventDefault(); if ($("pttLatch").checked) { talk ? talkStop() : talkStart(); } else talkStart(); };
+  const up = () => { if (!$("pttLatch").checked) talkStop(); };
+  b.addEventListener("pointerdown", down);
+  b.addEventListener("pointerup", up); b.addEventListener("pointerleave", up); b.addEventListener("pointercancel", up);
+  window.addEventListener("blur", up);
+}
 
 // ---------- Мережа: LAN-аліаси ----------
 const kindTxt = { ethernet: "Ethernet", wifi: "Wi-Fi", lte: "LTE-модем", "usb-net": "USB-мережа (модем/телефон)", tailscale: "Tailscale" };
@@ -421,6 +576,10 @@ async function loadTailscale() {
     dl($("tsInfo"), t.installed === false ? [["Стан", "tailscale не встановлено (запустіть install.sh)", "bad"]] : [
       ["Стан", ok ? "підключено" : t.state === "NeedsLogin" ? "потрібен вхід" : t.state, ok ? "ok" : "bad"],
       ["IP Pi", (t.ips || []).join(", ")], ["Ім'я", t.dns || t.hostname], ["Версія", t.version]]);
+    $("tsHttps").checked = !!t.https;
+    const dns = (t.dns || "").replace(/\.$/, "");
+    $("tsHttpsLink").innerHTML = t.https && dns ? `Захищена адреса: <a href="https://${esc(dns)}/" target="_blank" rel="noopener">https://${esc(dns)}/</a>`
+      : "Вимагає HTTPS Certificates у admin console Tailscale (DNS → HTTPS Certificates).";
     $("tsHealth").textContent = (t.health || []).join("\n");
     $("tsLoginBox").classList.toggle("hidden", ok || t.installed === false);
     if (t.auth_url) $("tsAuthUrl").innerHTML = `Відкрийте посилання і підтвердіть вхід: <a href="${esc(t.auth_url)}" target="_blank" rel="noopener">${esc(t.auth_url)}</a>`;
@@ -450,7 +609,8 @@ $("tsLogin").onclick = async () => {
     loadTailscale();
   } catch (e) { $("tsAuthUrl").textContent = e.message; }
 };
-$("tsSave").onclick = () => save("tsOut", "/api/config/tailscale", { hostname: $("tsHost").value.trim(), ssh: $("tsSsh").checked, accept_dns: $("tsDns").checked });
+$("tsSave").onclick = () => save("tsOut", "/api/config/tailscale", { hostname: $("tsHost").value.trim(), ssh: $("tsSsh").checked,
+  accept_dns: $("tsDns").checked, https: $("tsHttps").checked }).then(loadTailscale);
 $("tsLogout").onclick = async () => {
   if (!confirm("Вийти з Tailscale? Якщо ви зайшли через Tailscale, зв'язок із Pi зникне, і повернути його можна буде лише з локальної мережі.")) return;
   const r = await api("POST", "/api/tailscale/logout"); $("tsOut").classList.remove("hidden"); $("tsOut").textContent = r.output || "Готово"; loadTailscale();

@@ -1,14 +1,15 @@
 import asyncio
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, Response as RawResponse
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, Response as RawResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 import os
 
-from . import auth, config, network, services, tailscale, video
-from .models import (CameraSettings, Login, MavlinkSettings, NetworkSettings, PasswordChange,
+from . import audio, auth, config, network, services, tailscale, video
+from .generators import TALK_PATH
+from .models import (AudioSettings, CameraSettings, Login, MavlinkSettings, NetworkSettings, PasswordChange,
                      TailscaleLogin, TailscaleSettings)
 from .scanner import ScanJob
 from .telemetry import Telemetry
@@ -97,7 +98,7 @@ def _network_status(s, ts) -> dict:
 def get_config():
     s = config.load()
     return {"mavlink": s.mavlink.model_dump(), "cameras": s.cameras.model_dump(),
-            "tailscale": s.tailscale.model_dump(), "network": s.network.model_dump()}
+            "tailscale": s.tailscale.model_dump(), "network": s.network.model_dump(), "audio": s.audio.model_dump()}
 
 
 def _result(code: int, out: str):
@@ -115,6 +116,8 @@ def put_cameras(body: CameraSettings):
     names = [c.name for c in body.cameras]
     if len(set(names)) != len(names):
         raise HTTPException(422, "Назви камер мають бути унікальні")
+    if TALK_PATH in names:
+        raise HTTPException(422, f"Назва «{TALK_PATH}» зарезервована для голосу в динаміки")
     for c in body.cameras:
         if c.type == "rtsp" and not c.url:
             raise HTTPException(422, f"Камера {c.name}: вкажіть RTSP URL")
@@ -145,6 +148,107 @@ def camera_snapshot(name: str):
     if img is None:
         raise HTTPException(503, err)
     return RawResponse(img, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+# ---------------- звук ----------------
+@app.get("/api/audio", dependencies=authed)
+def audio_state():
+    a = config.load().audio
+    return {"cards": audio.cards(), "volume_now": audio.get_volume(a.card) if a.card else None,
+            "problem": audio.ready(a), "talk_path": TALK_PATH}
+
+
+@app.put("/api/config/audio", dependencies=authed)
+def put_audio(body: AudioSettings):
+    if body.enabled and not body.card:
+        raise HTTPException(422, "Виберіть звукову карту")
+    s = config.load(); s.audio = body; config.save(s)
+    log = []
+    if body.enabled and body.card:
+        log.append(audio.set_volume(body.card, body.volume))
+    log.append(services.apply("mediamtx", s))  # потік talk і права на нього
+    return _result(max(c for c, _ in log), "\n".join(o for _, o in log if o))
+
+
+@app.post("/api/audio/test", dependencies=authed)
+def audio_test():
+    a = config.load().audio
+    problem = audio.ready(a)
+    if problem:
+        raise HTTPException(409, problem)
+    return _result(*audio.test_tone(a.card))
+
+
+@app.get("/api/audio/listen/{name}", dependencies=authed)
+def audio_listen(name: str):
+    s = config.load()
+    if name not in {c.name for c in s.cameras.cameras if c.enabled}:
+        raise HTTPException(404, "Камеру не збережено або вимкнено")
+    return StreamingResponse(audio.listen_mp3(s.cameras.ports.rtsp, name), media_type="audio/mpeg",
+                             headers={"Cache-Control": "no-store"})
+
+
+_talk_lock = asyncio.Lock()
+
+
+@app.websocket("/api/audio/talk")
+async def audio_talk(ws: WebSocket):
+    """Голос із браузера НС у динаміки Pi. Перше повідомлення — JSON з форматом, далі бінарні шматки звуку."""
+    if not auth.ws_allowed(ws):
+        await ws.close(code=4401)
+        return
+    await ws.accept()
+    s = config.load()
+    problem = audio.ready(s.audio)
+    if problem or _talk_lock.locked():
+        await ws.send_json({"error": problem or "Зараз говорить хтось інший"})
+        await ws.close()
+        return
+    async with _talk_lock:
+        try:
+            hello = await ws.receive_json()
+        except Exception:
+            await ws.close(); return
+        fmt = "webm" if hello.get("format") == "webm" else "pcm"
+        rate = int(hello.get("rate") or 16000)
+        if not 8000 <= rate <= 48000:
+            await ws.close(); return
+        proc = await asyncio.create_subprocess_exec(
+            *audio.talk_ffmpeg_args(fmt, rate, s.cameras.ports.rtsp),
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        await ws.send_json({"ok": True})
+        received = 0
+        try:
+            while True:
+                msg = await ws.receive()
+                if msg.get("type") == "websocket.disconnect":
+                    break
+                data = msg.get("bytes")
+                if data:
+                    received += len(data)
+                    if proc.returncode is not None:
+                        break
+                    proc.stdin.write(data)
+                    await proc.stdin.drain()
+                elif msg.get("text") == "stop":
+                    break
+        except (WebSocketDisconnect, ConnectionError, BrokenPipeError):
+            pass
+        finally:
+            try:
+                proc.stdin.close()
+            except Exception:
+                pass
+            try:
+                await asyncio.wait_for(proc.wait(), 3)
+            except asyncio.TimeoutError:
+                proc.kill(); await proc.wait()
+            err = (await proc.stderr.read()).decode("utf-8", "replace").strip()
+            try:
+                await ws.send_json({"done": True, "bytes": received, "error": err[-300:] if proc.returncode else ""})
+                await ws.close()
+            except Exception:
+                pass
 
 
 # ---------------- автопошук політників ----------------
@@ -197,13 +301,20 @@ def net_devices(deep: bool = False):
 # ---------------- Tailscale ----------------
 @app.get("/api/tailscale", dependencies=authed)
 def ts_status():
-    return tailscale.status()
+    return tailscale.status() | tailscale.serve_status()
 
 
 @app.put("/api/config/tailscale", dependencies=authed)
-def put_tailscale(body: TailscaleSettings):
-    s = config.load(); s.tailscale = body; config.save(s)
-    return _result(*tailscale.apply(body, ts_routes(s)))
+def put_tailscale(body: TailscaleSettings, request: Request):
+    s = config.load()
+    https_changed = body.https != tailscale.serve_status().get("https", False)
+    s.tailscale = body; config.save(s)
+    code, out = tailscale.apply(body, ts_routes(s))
+    if https_changed:
+        web_port = request.scope.get("server", (None, 8090))[1] or 8090
+        c2, o2 = tailscale.serve_set(body.https, web_port, s.cameras.ports.webrtc)
+        code, out = code or c2, (out + "\n" + o2).strip()
+    return _result(code, out)
 
 
 @app.post("/api/tailscale/login", dependencies=authed)
