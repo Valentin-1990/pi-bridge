@@ -85,11 +85,24 @@
     <button id="camSave">Зберегти і перезапустити MediaMTX</button>
     <pre id="camOut" class="log small hidden"></pre>
     <div class="card">
+      <h3>Порти відеосервера (MediaMTX)</h3>
+      <p class="muted">Змініть, якщо на Pi вже працює інша програма з такими самими портами (інший відеосервер тощо).
+        Перед збереженням Pi перевіряє, чи порти вільні.</p>
+      <div class="form">
+        <label>RTSP (TCP)<input id="ptRtsp" type="number"></label>
+        <label>WebRTC, сторінка (TCP)<input id="ptWebrtc" type="number"></label>
+        <label>WebRTC, відео (UDP)<input id="ptWebrtcUdp" type="number"></label>
+        <label>SRT (UDP, 0 = вимкнено)<input id="ptSrt" type="number"></label>
+        <label>API (лише всередині Pi)<input id="ptApi" type="number"></label>
+      </div>
+      <div id="ptConflicts" class="err" style="margin-top:8px;white-space:pre-line"></div>
+    </div>
+    <div class="card">
       <h3>Як дивитись на наземній станції</h3>
       <p class="muted">Через Pi (один потік від камери, скільки завгодно глядачів):<br>
-      RTSP: <code>rtsp://&lt;Tailscale-IP Pi&gt;:8554/&lt;назва&gt;</code> (QGroundControl, VLC, ffplay)<br>
-      WebRTC у браузері: <code>http://&lt;IP Pi&gt;:8889/&lt;назва&gt;</code><br>
-      SRT (краще для поганих каналів): <code>srt://&lt;IP Pi&gt;:8890?streamid=read:&lt;назва&gt;</code><br>
+      RTSP: <code>rtsp://&lt;Tailscale-IP Pi&gt;:<span class="p-rtsp">8554</span>/&lt;назва&gt;</code> (QGroundControl, VLC, ffplay)<br>
+      WebRTC у браузері: <code>http://&lt;IP Pi&gt;:<span class="p-webrtc">8889</span>/&lt;назва&gt;</code><br>
+      <span class="p-srt-row">SRT (краще для поганих каналів): <code>srt://&lt;IP Pi&gt;:<span class="p-srt">8890</span>?streamid=read:&lt;назва&gt;</code><br></span>
       Напряму з камери (якщо її підмережа додана у вкладці «Мережа» з позначкою Tailscale): її власна адреса, напр. <code>rtsp://192.168.144.101:554/...</code>.<br>
       Через LTE краще дивитися через Pi: камера віддає один потік, і канал не забивається кількома копіями.</p>
     </div>

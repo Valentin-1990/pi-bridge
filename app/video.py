@@ -12,8 +12,7 @@ import urllib.request
 
 from .config import DRY_RUN
 
-API = "http://127.0.0.1:9997/v3/paths/get/"
-RTSP = "rtsp://127.0.0.1:8554/"
+from .models import VideoPorts
 _locks: dict[str, threading.Lock] = {}
 _cache: dict[str, tuple[float, bytes]] = {}
 _guard = threading.Lock()
@@ -27,12 +26,12 @@ def _fake_info(name: str, idx: int) -> dict:
             "inbound_bytes": 91_000_000, "source": "rtspSource"}
 
 
-def info(name: str, idx: int = 0) -> dict:
+def info(name: str, ports: VideoPorts, idx: int = 0) -> dict:
     """Стан шляху в MediaMTX: чи є потік, кодек, роздільність, глядачі."""
     if DRY_RUN:
         return _fake_info(name, idx)
     try:
-        with urllib.request.urlopen(API + name, timeout=2) as r:
+        with urllib.request.urlopen(f"http://127.0.0.1:{ports.api}/v3/paths/get/{name}", timeout=2) as r:
             p = json.load(r)
     except urllib.error.HTTPError as e:
         return {"available": False, "error": "шлях не знайдено в MediaMTX (збережіть камеру)" if e.code == 404 else f"API: {e.code}"}
@@ -101,7 +100,7 @@ def _fake_frame() -> tuple[bytes | None, str]:
     return (data[last:], "") if last >= 0 else (None, "немає кадру")
 
 
-def snapshot(name: str) -> tuple[bytes | None, str]:
+def snapshot(name: str, ports: VideoPorts) -> tuple[bytes | None, str]:
     """Один кадр із потоку (JPEG). Не частіше разу на секунду на камеру; паралельні запити
     до тієї самої камери чекають одного ffmpeg, а не запускають кілька."""
     with _guard:
@@ -110,7 +109,45 @@ def snapshot(name: str) -> tuple[bytes | None, str]:
         hit = _cache.get(name)
         if hit and time.time() - hit[0] < 1.0:
             return hit[1], ""
-        img, err = _fake_frame() if DRY_RUN else _grab(RTSP + name)
+        img, err = _fake_frame() if DRY_RUN else _grab(f"rtsp://127.0.0.1:{ports.rtsp}/{name}")
         if img:
             _cache[name] = (time.time(), img)
         return img, err
+
+
+# ---------------------------------------------------------------- конфлікти портів
+def listeners() -> list[dict]:
+    """Хто слухає які порти на Pi (TCP і UDP), з назвою програми."""
+    if DRY_RUN:  # інший відеосервер на 8555, як у реальній установці
+        return [{"proto": "tcp", "port": 8555, "proc": "rtsp-server"},
+                {"proto": "tcp", "port": 8090, "proc": "uvicorn"}]
+    try:
+        p = subprocess.run(["ss", "-Hlntup"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return parse_ss(p.stdout)
+
+
+def parse_ss(out: str) -> list[dict]:
+    import re
+    res = []
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) < 5:
+            continue
+        port = f[4].rsplit(":", 1)[-1]
+        m = re.search(r'users:\(\("([^"]+)"', line)
+        if port.isdigit():
+            res.append({"proto": f[0], "port": int(port), "proc": m.group(1) if m else "?"})
+    return res
+
+
+def port_conflicts(ports: VideoPorts) -> list[str]:
+    """Порти MediaMTX, які вже зайняті ІНШОЮ програмою."""
+    want = {"RTSP": ("tcp", ports.rtsp), "WebRTC": ("tcp", ports.webrtc),
+            "WebRTC (UDP)": ("udp", ports.webrtc_udp), "API": ("tcp", ports.api)}
+    if ports.srt:
+        want["SRT"] = ("udp", ports.srt)
+    busy = {(l["proto"], l["port"]): l["proc"] for l in listeners() if l["proc"] != "mediamtx"}
+    return [f"{what}: порт {port} зайнятий програмою «{busy[(proto, port)]}»"
+            for what, (proto, port) in want.items() if (proto, port) in busy]

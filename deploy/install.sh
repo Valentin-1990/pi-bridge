@@ -83,6 +83,8 @@ fi
 systemctl daemon-reload
 systemctl enable --now mavlink-router mediamtx pi-bridge
 
+# Чи не зайняті порти відеосервера іншою програмою (наприклад, іншим RTSP-сервером)
+(cd /opt/pi-bridge && venv/bin/python -m app.portcheck) || true
 IP=$(hostname -I | awk '{print $1}')
 echo
 echo "Готово. Веб-інтерфейс: http://${IP}:${PORT}"

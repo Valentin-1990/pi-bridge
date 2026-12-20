@@ -120,6 +120,10 @@ def put_cameras(body: CameraSettings):
             raise HTTPException(422, f"Камера {c.name}: вкажіть RTSP URL")
         if c.type == "rtsp" and "ПАРОЛЬ" in c.url:
             raise HTTPException(422, f"Камера {c.name}: замініть ПАРОЛЬ у RTSP URL на справжній пароль камери")
+    conflicts = video.port_conflicts(body.ports)
+    if conflicts:
+        raise HTTPException(422, "Порти відеосервера зайняті:\n" + "\n".join(conflicts)
+                            + "\nОберіть інші порти в розділі «Порти відеосервера».")
     s = config.load(); s.cameras = body; config.save(s)
     return _result(*services.apply("mediamtx", s))
 
@@ -127,15 +131,17 @@ def put_cameras(body: CameraSettings):
 # ---------------- відео: стан і кадри для перегляду ----------------
 @app.get("/api/cameras/status", dependencies=authed)
 def cameras_status():
-    cams = [c for c in config.load().cameras.cameras if c.enabled]
-    return {c.name: video.info(c.name, i) for i, c in enumerate(cams)}
+    cs = config.load().cameras
+    cams = [c for c in cs.cameras if c.enabled]
+    return {"cameras": {c.name: video.info(c.name, cs.ports, i) for i, c in enumerate(cams)},
+            "conflicts": video.port_conflicts(cs.ports), "ports": cs.ports.model_dump()}
 
 
 @app.get("/api/cameras/{name}/snapshot", dependencies=authed)
 def camera_snapshot(name: str):
     if name not in {c.name for c in config.load().cameras.cameras if c.enabled}:
         raise HTTPException(404, "Камеру не збережено або вимкнено")
-    img, err = video.snapshot(name)
+    img, err = video.snapshot(name, config.load().cameras.ports)
     if img is None:
         raise HTTPException(503, err)
     return RawResponse(img, media_type="image/jpeg", headers={"Cache-Control": "no-store"})

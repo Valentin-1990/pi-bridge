@@ -92,8 +92,27 @@ class Camera(BaseModel):
         return v
 
 
+class VideoPorts(BaseModel):
+    """Порти MediaMTX. Змінюються, якщо на Pi вже працює інший відеосервер."""
+    rtsp: int = Field(8554, ge=1024, le=65535)
+    webrtc: int = Field(8889, ge=1024, le=65535)
+    webrtc_udp: int = Field(8189, ge=1024, le=65535)
+    srt: int = Field(8890, ge=0, le=65535)      # 0 = вимкнено
+    api: int = Field(9997, ge=1024, le=65535)   # лише для самого Pi (127.0.0.1)
+
+    @model_validator(mode="after")
+    def _unique(self):
+        used = [p for p in (self.rtsp, self.webrtc, self.webrtc_udp, self.srt, self.api) if p]
+        if len(set(used)) != len(used):
+            raise ValueError("Порти відеосервера мають бути різні")
+        if 0 < self.srt < 1024:
+            raise ValueError("Порт SRT: від 1024 або 0 (вимкнено)")
+        return self
+
+
 class CameraSettings(BaseModel):
     cameras: list[Camera] = Field(default_factory=list, max_length=6)
+    ports: VideoPorts = Field(default_factory=VideoPorts)
 
 
 class TailscaleSettings(BaseModel):

@@ -78,6 +78,8 @@ if systemctl is-active -q wg-quick@wg0 2>/dev/null; then
   echo "Коли Tailscale буде налаштовано і перевірено, вимкніть його: sudo systemctl disable --now wg-quick@wg0"
 fi
 
+# Чи не зайняті порти відеосервера іншою програмою (наприклад, іншим RTSP-сервером)
+(cd /opt/pi-bridge && venv/bin/python -m app.portcheck) || true
 sleep 3
 IP=$(hostname -I | awk '{print $1}')
 if systemctl is-active -q pi-bridge; then

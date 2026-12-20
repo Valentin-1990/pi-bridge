@@ -251,7 +251,7 @@ function camCard(c = { name: "cam" + ($("camList").children.length + 1), enabled
       box.querySelector(".snap").classList.add("hidden");
       box.querySelector(".pmsg").textContent = "";
       const f = document.createElement("iframe");
-      f.src = `${location.protocol}//${location.hostname}:8889/${encodeURIComponent(q("name").value)}/`;
+      f.src = `${location.protocol}//${location.hostname}:${cfg?.cameras.ports.webrtc || 8889}/${encodeURIComponent(q("name").value)}/`;
       f.allow = "autoplay"; box.appendChild(f);
     }
   };
@@ -265,8 +265,17 @@ function camCard(c = { name: "cam" + ($("camList").children.length + 1), enabled
   $("camList").appendChild(d);
 }
 $("camAdd").onclick = () => camCard();
-$("camSave").onclick = () => save("camOut", "/api/config/cameras", { cameras: [...$("camList").children].map((d) => d.collect()) })
-  .then(async () => { cfg = await api("GET", "/api/config"); });
+const portsBody = () => ({ rtsp: +$("ptRtsp").value, webrtc: +$("ptWebrtc").value, webrtc_udp: +$("ptWebrtcUdp").value,
+  srt: +$("ptSrt").value, api: +$("ptApi").value });
+function showPorts(p) {
+  $("ptRtsp").value = p.rtsp; $("ptWebrtc").value = p.webrtc; $("ptWebrtcUdp").value = p.webrtc_udp; $("ptSrt").value = p.srt; $("ptApi").value = p.api;
+  document.querySelectorAll(".p-rtsp").forEach((e) => e.textContent = p.rtsp);
+  document.querySelectorAll(".p-webrtc").forEach((e) => e.textContent = p.webrtc);
+  document.querySelectorAll(".p-srt").forEach((e) => e.textContent = p.srt);
+  document.querySelectorAll(".p-srt-row").forEach((e) => e.classList.toggle("hidden", !p.srt));
+}
+$("camSave").onclick = () => save("camOut", "/api/config/cameras", { cameras: [...$("camList").children].map((d) => d.collect()), ports: portsBody() })
+  .then(async () => { cfg = await api("GET", "/api/config"); showPorts(cfg.cameras.ports); camStatus(); });
 
 // ---------- перегляд камер: кадри через порт веб-інтерфейсу + стан потоку ----------
 const camsVisible = () => !$("tab-cameras").classList.contains("hidden") && !document.hidden;
@@ -299,7 +308,9 @@ async function runSnapshots() {
 }
 async function camStatus() {
   if (!camsVisible()) return;
-  let st; try { st = await api("GET", "/api/cameras/status"); } catch { return; }
+  let res; try { res = await api("GET", "/api/cameras/status"); } catch { return; }
+  const st = res.cameras;
+  $("ptConflicts").textContent = res.conflicts.length ? "⚠ " + res.conflicts.join("\n⚠ ") + "\nMediaMTX не може працювати на зайнятому порту — змініть його тут і збережіть." : "";
   [...$("camList").children].forEach((d) => {
     const x = savedCam(d) ? st[d.collect().name] : null;
     const inf = d.querySelector(".vinfo"), w = d.querySelector(".vwarn");
@@ -468,6 +479,7 @@ async function loadConfig() {
   $("fcRows").innerHTML = ""; m.flight_controllers.forEach(fcRow); fcCheck();
   $("mvEps").innerHTML = ""; m.gcs_endpoints.forEach(epRow);
   $("camList").innerHTML = ""; cfg.cameras.cameras.forEach(camCard);
+  showPorts(cfg.cameras.ports);
   $("alRows").innerHTML = ""; cfg.network.aliases.forEach(alRow); alEmpty();
   loadInterfaces().catch(() => {});
   const t = cfg.tailscale;

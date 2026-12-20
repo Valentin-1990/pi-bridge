@@ -66,13 +66,16 @@ def _camera_path(c: Camera) -> list[str]:
 
 
 def mediamtx_conf(s: Settings) -> str:
+    pt = s.cameras.ports
     out = [
         "# Згенеровано pi-bridge. Ручні зміни буде перезаписано.",
         "logLevel: info",
-        "rtsp: yes", "rtspAddress: :8554", "rtspTransports: [tcp, udp]",
-        "webrtc: yes", "webrtcAddress: :8889",
-        "hls: no", "rtmp: no", "srt: yes", "srtAddress: :8890",
-        "api: yes", "apiAddress: 127.0.0.1:9997",
+        # RTSP лише по TCP: надійніше через LTE/Tailscale і не займає UDP-порти 8000/8001
+        "rtsp: yes", f"rtspAddress: :{pt.rtsp}", "rtspTransports: [tcp]",
+        "webrtc: yes", f"webrtcAddress: :{pt.webrtc}", f"webrtcLocalUDPAddress: :{pt.webrtc_udp}",
+        "hls: no", "rtmp: no",
+        *(["srt: yes", f"srtAddress: :{pt.srt}"] if pt.srt else ["srt: no"]),
+        "api: yes", f"apiAddress: 127.0.0.1:{pt.api}",
         "paths:",
     ]
     cams = [c for c in s.cameras.cameras if c.enabled]
