@@ -89,6 +89,8 @@ class Camera(BaseModel):
     def _url(cls, v: str) -> str:
         if v and (not v.startswith(("rtsp://", "rtsps://")) or any(c in v for c in "\r\n\"' ")):
             raise ValueError("URL має починатися з rtsp:// і не містити пробілів та лапок")
+        if "ПАРОЛЬ" in v:
+            raise ValueError("Замініть ПАРОЛЬ у RTSP URL на справжній пароль камери")
         return v
 
 
@@ -106,6 +108,76 @@ class TailscaleLogin(BaseModel):
     auth_key: str = Field("", pattern=r"^(tskey-[A-Za-z0-9-]{10,200})?$")
 
 
+IFACE = r"^[a-zA-Z0-9_.\-]{1,15}$"
+MAC = r"^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$"
+
+
+class StaticLease(BaseModel):
+    mac: str = Field(pattern=MAC)
+    ip: str
+    name: str = Field("", pattern=r"^[a-zA-Z0-9-]{0,32}$")
+
+
+class RouterSettings(BaseModel):
+    """Pi як маршрутизатор для мережі камер (LAN на окремому Ethernet-порту)."""
+    enabled: bool = False
+    interface: str = Field("eth0", pattern=IFACE)
+    address: str = "192.168.144.1/24"      # адреса Pi в мережі камер
+    dhcp: bool = True
+    dhcp_start: str = "192.168.144.100"
+    dhcp_end: str = "192.168.144.199"
+    lease_hours: int = Field(24, ge=1, le=720)
+    static_leases: list[StaticLease] = Field(default_factory=list, max_length=64)
+    cameras_internet: bool = False          # пускати камери в інтернет (NAT)
+    advertise_tailscale: bool = True        # доступ до камер з НС через Tailscale (subnet route)
+
+    @model_validator(mode="after")
+    def _check(self):
+        import ipaddress as ia
+        try:
+            itf = ia.ip_interface(self.address)
+        except ValueError:
+            raise ValueError("Адреса має бути у форматі 192.168.144.1/24")
+        net = itf.network
+        if itf.version != 4 or not net.is_private or net.prefixlen < 16 or net.prefixlen > 30:
+            raise ValueError("Потрібна приватна IPv4-мережа з маскою від /16 до /30")
+        if itf.ip in (net.network_address, net.broadcast_address):
+            raise ValueError("Адреса Pi не може бути адресою мережі або broadcast")
+
+        def inside(ip: str, what: str):
+            try:
+                a = ia.ip_address(ip)
+            except ValueError:
+                raise ValueError(f"{what}: невірна IP-адреса")
+            if a not in net or a in (net.network_address, net.broadcast_address):
+                raise ValueError(f"{what}: {ip} не належить мережі {net}")
+            return a
+
+        if self.dhcp:
+            a, b = inside(self.dhcp_start, "Початок DHCP"), inside(self.dhcp_end, "Кінець DHCP")
+            if a > b:
+                raise ValueError("Початок діапазону DHCP більший за кінець")
+            if a <= itf.ip <= b:
+                raise ValueError("Адреса Pi потрапляє в діапазон DHCP")
+        seen_ip, seen_mac = set(), set()
+        for l in self.static_leases:
+            if inside(l.ip, f"Закріплена адреса {l.mac}") == itf.ip:
+                raise ValueError(f"{l.ip} — це адреса самого Pi")
+            if l.ip in seen_ip or l.mac.lower() in seen_mac:
+                raise ValueError(f"Дублікат у закріплених адресах: {l.ip} / {l.mac}")
+            seen_ip.add(l.ip); seen_mac.add(l.mac.lower())
+        return self
+
+    @property
+    def network(self) -> str:
+        import ipaddress as ia
+        return str(ia.ip_interface(self.address).network)
+
+    @property
+    def ip(self) -> str:
+        return self.address.split("/")[0]
+
+
 class PasswordChange(BaseModel):
     old_password: str
     new_password: str = Field(min_length=8, max_length=128)
@@ -121,5 +193,6 @@ class Settings(BaseModel):
     cameras: CameraSettings = Field(default_factory=lambda: CameraSettings(
         cameras=[Camera(name="cam1", type="csi")]))
     tailscale: TailscaleSettings = Field(default_factory=TailscaleSettings)
+    router: RouterSettings = Field(default_factory=RouterSettings)
     password_hash: str = ""
     telemetry_port: Optional[int] = 14555

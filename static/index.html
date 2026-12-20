@@ -24,6 +24,7 @@
     <button data-tab="status" class="active">Стан</button>
     <button data-tab="mavlink">MAVLink</button>
     <button data-tab="cameras">Камери</button>
+    <button data-tab="net">Мережа</button>
     <button data-tab="vpn">Tailscale</button>
     <button data-tab="system">Система</button>
   </nav>
@@ -35,6 +36,7 @@
   <section id="tab-status">
     <div id="stVehicles" class="grid"></div>
     <div class="grid">
+      <div class="card"><h3>Мережа камер</h3><dl id="stNet"></dl></div>
       <div class="card"><h3>Tailscale</h3><dl id="stVpn"></dl></div>
       <div class="card"><h3>Raspberry Pi</h3><dl id="stSys"></dl></div>
       <div class="card"><h3>Служби</h3><dl id="stSvc"></dl></div>
@@ -84,9 +86,54 @@
     <pre id="camOut" class="log small hidden"></pre>
     <div class="card">
       <h3>Як дивитись на наземній станції</h3>
-      <p class="muted">RTSP: <code>rtsp://&lt;IP Pi у VPN&gt;:8554/&lt;назва&gt;</code> (QGroundControl, VLC, ffplay)<br>
+      <p class="muted">Через Pi (один потік від камери, скільки завгодно глядачів):<br>
+      RTSP: <code>rtsp://&lt;Tailscale-IP Pi&gt;:8554/&lt;назва&gt;</code> (QGroundControl, VLC, ffplay)<br>
       WebRTC у браузері: <code>http://&lt;IP Pi&gt;:8889/&lt;назва&gt;</code><br>
-      SRT (краще для поганих каналів): <code>srt://&lt;IP Pi&gt;:8890?streamid=read:&lt;назва&gt;</code></p>
+      SRT (краще для поганих каналів): <code>srt://&lt;IP Pi&gt;:8890?streamid=read:&lt;назва&gt;</code><br>
+      Напряму з камери (якщо увімкнено маршрутизатор і доступ через Tailscale): її власна адреса, напр. <code>rtsp://192.168.144.101:554/...</code>.<br>
+      Через LTE краще дивитися через Pi: камера віддає один потік, і канал не забивається кількома копіями.</p>
+    </div>
+  </section>
+
+  <!-- МЕРЕЖА -->
+  <section id="tab-net" class="hidden">
+    <div class="card">
+      <h3>Мережеві інтерфейси</h3>
+      <table class="tbl"><thead><tr><th>Інтерфейс</th><th>Тип</th><th>Стан</th><th>IPv4</th><th>Роль</th></tr></thead>
+        <tbody id="ifRows"></tbody></table>
+    </div>
+    <div class="card">
+      <h3>Мережа камер (Pi як маршрутизатор)</h3>
+      <div class="form">
+        <label class="chk"><input type="checkbox" id="rtEn"> Увімкнути маршрутизатор</label>
+        <label>Порт для камер (LAN)<select id="rtIf"></select></label>
+        <label>Адреса Pi в мережі камер<input id="rtAddr" placeholder="192.168.144.1/24"></label>
+        <label class="chk"><input type="checkbox" id="rtDhcp"> Роздавати адреси (DHCP)</label>
+        <label>DHCP: перша адреса<input id="rtStart"></label>
+        <label>DHCP: остання адреса<input id="rtEnd"></label>
+        <label>Термін оренди, год<input id="rtLease" type="number"></label>
+        <label class="chk"><input type="checkbox" id="rtTs"> Доступ до камер з НС через Tailscale</label>
+        <label class="chk"><input type="checkbox" id="rtNet"> Пускати камери в інтернет</label>
+      </div>
+      <p class="muted">Камери підключаються до цього порту напряму або через комутатор. Pi роздає їм адреси, а НС бачить їх
+        за їхніми IP (наприклад, <code>rtsp://192.168.144.101:554/...</code>) через Tailscale, як у локальній мережі.
+        Інтернет камерам за замовчуванням закрито: дешеві камери часто «дзвонять додому» і витрачають LTE-трафік.</p>
+      <p id="rtRoute" class="muted"></p>
+    </div>
+    <div class="card">
+      <h3>Закріплені адреси</h3>
+      <p class="muted">Камера з закріпленою адресою завжди отримує ту саму IP, тож RTSP-посилання не зміниться після перезавантаження.</p>
+      <table class="tbl"><thead><tr><th>MAC</th><th>IP</th><th>Назва</th><th></th></tr></thead><tbody id="slRows"></tbody></table>
+      <button class="ghost" id="slAdd">+ Додати</button>
+    </div>
+    <button id="rtSave">Зберегти і застосувати</button>
+    <pre id="rtOut" class="log small hidden"></pre>
+    <div class="card" style="margin-top:12px">
+      <h3>Пристрої в мережі камер</h3>
+      <div class="row"><button class="ghost" id="devScan">Шукати пристрої</button>
+        <span id="devState" class="muted">Пошук: ARP по всій підмережі, ONVIF-запит, перевірка портів RTSP/HTTP. Займає 3–6 с.</span></div>
+      <table class="tbl" style="margin-top:10px"><thead><tr><th>IP</th><th>Пристрій</th><th>MAC</th><th>Порти</th><th>Адреса</th><th></th></tr></thead>
+        <tbody id="devRows"></tbody></table>
     </div>
   </section>
 
@@ -132,7 +179,7 @@
     <div class="card">
       <h3>Журнали служб</h3>
       <div class="row">
-        <select id="lgSvc"><option value="mavlink-router">mavlink-router</option><option value="mediamtx">mediamtx</option><option value="tailscale">tailscaled</option></select>
+        <select id="lgSvc"><option value="mavlink-router">mavlink-router</option><option value="mediamtx">mediamtx</option><option value="tailscale">tailscaled</option><option value="dhcp">DHCP камер (dnsmasq)</option></select>
         <button class="ghost" id="lgLoad">Показати</button>
         <button class="ghost" id="lgRestart">Перезапустити службу</button>
       </div>

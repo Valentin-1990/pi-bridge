@@ -7,9 +7,9 @@ from fastapi.staticfiles import StaticFiles
 
 import os
 
-from . import auth, config, services, tailscale
-from .models import (CameraSettings, Login, MavlinkSettings, PasswordChange, TailscaleLogin,
-                     TailscaleSettings)
+from . import auth, config, router, services, tailscale
+from .models import (CameraSettings, Login, MavlinkSettings, PasswordChange, RouterSettings,
+                     TailscaleLogin, TailscaleSettings)
 from .scanner import ScanJob
 from .telemetry import Telemetry
 
@@ -18,6 +18,11 @@ STATIC = Path(__file__).resolve().parent.parent / "static"
 telemetry = Telemetry(config.load().telemetry_port or 14555)
 scan_job = ScanJob()
 authed = [Depends(auth.require_auth)]
+
+
+def ts_routes(s) -> list[str]:
+    r = s.router
+    return [r.network] if r.enabled and r.advertise_tailscale else []
 
 
 @app.get("/")
@@ -72,10 +77,28 @@ def status():
         "tailscale": {k: ts.get(k) for k in ("installed", "state", "hostname", "dns", "ips", "health")}
                      | {"peers_online": sum(p["online"] for p in ts.get("peers", [])),
                         "gcs_paths": [p for p in ts.get("peers", []) if p["active"]]},
+        "router": _router_status(s, ts),
         "system": services.system_info(),
         "default_password": not s.password_hash,
         "dry_run": config.DRY_RUN,
     }
+
+
+def _router_status(s, ts) -> dict:
+    r = s.router
+    if not r.enabled:
+        return {"enabled": False}
+    ifs = {i["name"]: i for i in router.interfaces()}
+    lan = ifs.get(r.interface, {})
+    devs = router.devices(r)
+    route = "off"
+    if r.advertise_tailscale:
+        route = "approved" if r.network in ts.get("primary_routes", []) else "pending"
+    return {"enabled": True, "interface": r.interface, "address": r.address,
+            "link": lan.get("state", "відсутній"), "has_ip": r.address in lan.get("ipv4", []),
+            "clients": sum(1 for d in devs if d.get("online", d.get("dhcp"))),
+            "uplinks": [{"name": i["name"], "kind": i["kind"], "ipv4": i["ipv4"]} for i in ifs.values() if i["uplink"]],
+            "cameras_internet": r.cameras_internet, "tailscale_route": route}
 
 
 # ---------------- налаштування ----------------
@@ -83,7 +106,7 @@ def status():
 def get_config():
     s = config.load()
     return {"mavlink": s.mavlink.model_dump(), "cameras": s.cameras.model_dump(),
-            "tailscale": s.tailscale.model_dump()}
+            "tailscale": s.tailscale.model_dump(), "router": s.router.model_dump()}
 
 
 def _result(code: int, out: str):
@@ -131,6 +154,34 @@ def scan_state():
     return scan_job.snapshot()
 
 
+# ---------------- маршрутизатор / мережа камер ----------------
+@app.get("/api/router/interfaces", dependencies=authed)
+def router_interfaces():
+    return router.interfaces()
+
+
+@app.put("/api/config/router", dependencies=authed)
+def put_router(body: RouterSettings, force: bool = False):
+    if body.enabled:
+        problem = router.check_conflicts(body, force, config.load().router)
+        if problem:
+            # 409 + needs_force: інтерфейс-uplink; інтерфейс можна підтвердити свідомо
+            uplink = "інтернет" in problem
+            raise HTTPException(409 if uplink else 422, problem)
+    s = config.load(); s.router = body; config.save(s)
+    code, out = router.apply(body)
+    c2, o2 = tailscale.apply(s.tailscale, ts_routes(s))
+    return _result(code or c2, out + ("\n" + o2 if o2 else ""))
+
+
+@app.get("/api/router/devices", dependencies=authed)
+def router_devices(deep: bool = False):
+    r = config.load().router
+    if not r.enabled:
+        return []
+    return router.devices(r, deep)
+
+
 # ---------------- Tailscale ----------------
 @app.get("/api/tailscale", dependencies=authed)
 def ts_status():
@@ -140,12 +191,13 @@ def ts_status():
 @app.put("/api/config/tailscale", dependencies=authed)
 def put_tailscale(body: TailscaleSettings):
     s = config.load(); s.tailscale = body; config.save(s)
-    return _result(*tailscale.apply(body))
+    return _result(*tailscale.apply(body, ts_routes(s)))
 
 
 @app.post("/api/tailscale/login", dependencies=authed)
 def ts_login(body: TailscaleLogin):
-    return _result(*tailscale.login(config.load().tailscale, body.auth_key))
+    s = config.load()
+    return _result(*tailscale.login(s.tailscale, body.auth_key, ts_routes(s)))
 
 
 @app.post("/api/tailscale/logout", dependencies=authed)

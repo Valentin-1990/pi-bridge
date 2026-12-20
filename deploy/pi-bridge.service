@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 WorkingDirectory=/opt/pi-bridge
 # Щоб веб-інтерфейс був доступний ЛИШЕ через VPN, замініть 0.0.0.0 на IP Pi у VPN (напр. 10.8.0.2)
-ExecStart=/opt/pi-bridge/venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8080
+ExecStart=/opt/pi-bridge/venv/bin/uvicorn app.main:app --host 0.0.0.0 --port __PORT__
 Restart=always
 RestartSec=3
 

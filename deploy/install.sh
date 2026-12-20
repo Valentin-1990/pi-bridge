@@ -1,15 +1,22 @@
 #!/usr/bin/env bash
 # Встановлення pi-bridge на Raspberry Pi 4 (Raspberry Pi OS Bookworm, 64-bit).
 # Запуск:  sudo ./deploy/install.sh
+#          sudo PORT=8095 ./deploy/install.sh   # інший порт веб-інтерфейсу (за замовчуванням 8090)
 set -euo pipefail
+PORT="${PORT:-8090}"
 [ "$(id -u)" -eq 0 ] || { echo "Запустіть через sudo"; exit 1; }
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
+# Порт веб-інтерфейсу не повинен бути зайнятий іншою програмою (наш pi-bridge при перевстановленні — можна)
+if ss -ltn "sport = :${PORT}" | grep -q LISTEN && ! systemctl is-active -q pi-bridge; then
+  echo "Порт ${PORT} уже зайнятий іншою програмою:"; ss -ltnp "sport = :${PORT}" | tail -n +2
+  echo "Запустіть з іншим портом, наприклад: sudo PORT=8095 ./deploy/install.sh"; exit 1
+fi
 ARCH="$(uname -m)"; [ "$ARCH" = "aarch64" ] && MTX_ARCH=arm64 || MTX_ARCH=armv7
 
 echo "== Пакети"
 apt-get update
 apt-get install -y python3-venv python3-dev git meson ninja-build pkg-config gcc g++ \
-                   ffmpeg curl jq
+                   ffmpeg curl jq dnsmasq-base nftables
 
 echo "== mavlink-router"
 if ! command -v mavlink-routerd >/dev/null; then
@@ -53,7 +60,10 @@ mkdir -p /opt/pi-bridge /etc/pi-bridge /etc/mavlink-router /etc/mediamtx
 cp -r "$SRC/app" "$SRC/static" "$SRC/requirements.txt" /opt/pi-bridge/
 python3 -m venv /opt/pi-bridge/venv
 /opt/pi-bridge/venv/bin/pip install -q -r /opt/pi-bridge/requirements.txt
-install -m 644 "$SRC/deploy/pi-bridge.service" /etc/systemd/system/pi-bridge.service
+sed "s/__PORT__/${PORT}/" "$SRC/deploy/pi-bridge.service" > /etc/systemd/system/pi-bridge.service
+install -m 644 "$SRC/deploy/pi-bridge-dnsmasq.service" "$SRC/deploy/pi-bridge-router.service" /etc/systemd/system/
+# порожній набір правил, щоб служба правил стартувала до першого налаштування
+[ -f /etc/pi-bridge/router.nft ] || printf 'table inet pibridge\ndelete table inet pibridge\n' > /etc/pi-bridge/router.nft
 
 # Початкові конфіги зі стандартних налаштувань
 (cd /opt/pi-bridge && venv/bin/python - <<'PY'
@@ -70,10 +80,10 @@ echo "== Пароль адміністратора веб-інтерфейсу"
 (cd /opt/pi-bridge && venv/bin/python -m app.setpass) || echo "Пропущено: діятиме пароль 'admin', змініть його у веб-інтерфейсі"
 
 systemctl daemon-reload
-systemctl enable --now mavlink-router mediamtx pi-bridge
+systemctl enable --now mavlink-router mediamtx pi-bridge pi-bridge-router
 
 IP=$(hostname -I | awk '{print $1}')
 echo
-echo "Готово. Веб-інтерфейс: http://${IP}:8080"
+echo "Готово. Веб-інтерфейс: http://${IP}:${PORT}"
 echo "Далі: вкладка Tailscale — вхід у мережу; вкладка MAVLink — «Шукати політники»."
 echo "Перезавантажте Pi, щоб застосувати налаштування UART: sudo reboot"

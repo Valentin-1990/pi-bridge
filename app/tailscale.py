@@ -56,7 +56,8 @@ def _peer(p: dict) -> dict:
 
 _FAKE = {  # для режиму розробки без Pi
     "BackendState": "Running", "Version": "1.90.0-dry-run", "Health": [],
-    "Self": {"HostName": "drone-pi", "DNSName": "drone-pi.tail1234.ts.net.", "TailscaleIPs": ["100.101.12.7"], "Online": True},
+    "Self": {"HostName": "drone-pi", "DNSName": "drone-pi.tail1234.ts.net.", "TailscaleIPs": ["100.101.12.7"], "Online": True,
+             "PrimaryRoutes": ["192.168.144.0/24"]},
     "Peer": {
         "a": {"HostName": "gcs-laptop", "DNSName": "gcs-laptop.tail1234.ts.net.", "TailscaleIPs": ["100.88.4.21"], "OS": "windows",
               "Online": True, "Active": True, "CurAddr": "185.12.4.9:41641", "Relay": "fra", "RxBytes": 81234567, "TxBytes": 912345678},
@@ -89,32 +90,34 @@ def status() -> dict:
         "hostname": me.get("HostName", ""),
         "dns": (me.get("DNSName") or "").rstrip("."),
         "ips": me.get("TailscaleIPs") or [],
+        "primary_routes": me.get("PrimaryRoutes") or [],  # схвалені в admin console маршрути
         "peers": sorted((_peer(p) for p in (st.get("Peer") or {}).values()),
                         key=lambda x: (not x["online"], x["hostname"])),
     }
 
 
-def _flags(s: TailscaleSettings) -> list[str]:
-    f = [f"--ssh={'true' if s.ssh else 'false'}", f"--accept-dns={'true' if s.accept_dns else 'false'}"]
+def _flags(s: TailscaleSettings, routes: list[str]) -> list[str]:
+    f = [f"--ssh={'true' if s.ssh else 'false'}", f"--accept-dns={'true' if s.accept_dns else 'false'}",
+         f"--advertise-routes={','.join(routes)}"]
     if s.hostname:
         f.append(f"--hostname={s.hostname}")
     return f
 
 
-def apply(s: TailscaleSettings) -> tuple[int, str]:
+def apply(s: TailscaleSettings, routes: list[str]) -> tuple[int, str]:
     """Змінити налаштування без перепідключення (tailscale set)."""
-    return _run(["set", *_flags(s)])
+    return _run(["set", *_flags(s, routes)])
 
 
-def login(s: TailscaleSettings, auth_key: str) -> tuple[int, str]:
+def login(s: TailscaleSettings, auth_key: str, routes: list[str]) -> tuple[int, str]:
     if auth_key:
         # ключ не зберігаємо: після входу він більше не потрібен
-        return _run(["up", f"--auth-key={auth_key}", *_flags(s)], 60)
+        return _run(["up", f"--auth-key={auth_key}", *_flags(s, routes)], 60)
     # Інтерактивний вхід: tailscale up чекає на підтвердження, тож запускаємо у фоні
     # і віддаємо посилання для входу, яке з'явиться у статусі.
     if DRY_RUN:
         return 0, "[dry-run] tailscale up"
-    subprocess.Popen(["tailscale", "up", *_flags(s)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    subprocess.Popen(["tailscale", "up", *_flags(s, routes)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      start_new_session=True)
     for _ in range(20):
         time.sleep(0.5)

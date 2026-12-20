@@ -11,6 +11,7 @@ UNITS = {
     "mavlink-router": "mavlink-router.service",
     "mediamtx": "mediamtx.service",
     "tailscale": "tailscaled.service",
+    "dhcp": "pi-bridge-dnsmasq.service",
 }
 
 if DRY_RUN:

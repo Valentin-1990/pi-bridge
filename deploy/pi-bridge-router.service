@@ -1,0 +1,12 @@
+[Unit]
+Description=pi-bridge firewall/NAT rules for camera network
+After=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/pi-bridge/router.nft
+
+[Install]
+WantedBy=multi-user.target
