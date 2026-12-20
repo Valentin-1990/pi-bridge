@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Встановлення pi-bridge на Raspberry Pi 4 (Raspberry Pi OS Bookworm, 64-bit).
+# Запуск:  sudo ./deploy/install.sh
+set -euo pipefail
+[ "$(id -u)" -eq 0 ] || { echo "Запустіть через sudo"; exit 1; }
+SRC="$(cd "$(dirname "$0")/.." && pwd)"
+ARCH="$(uname -m)"; [ "$ARCH" = "aarch64" ] && MTX_ARCH=arm64 || MTX_ARCH=armv7
+
+echo "== Пакети"
+apt-get update
+apt-get install -y python3-venv python3-dev git meson ninja-build pkg-config gcc g++ \
+                   wireguard-tools ffmpeg curl jq
+
+echo "== mavlink-router"
+if ! command -v mavlink-routerd >/dev/null; then
+  tmp=$(mktemp -d)
+  git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/mavlink-router/mavlink-router "$tmp/mr"
+  (cd "$tmp/mr" && meson setup build . -Dsystemdsystemunitdir=/etc/systemd/system && ninja -C build && ninja -C build install)
+  rm -rf "$tmp"
+fi
+
+echo "== MediaMTX"
+if ! command -v mediamtx >/dev/null; then
+  tag=$(curl -fsSL https://api.github.com/repos/bluenviron/mediamtx/releases/latest | jq -r .tag_name)
+  curl -fsSL "https://github.com/bluenviron/mediamtx/releases/download/${tag}/mediamtx_${tag}_linux_${MTX_ARCH}.tar.gz" \
+    | tar -xz -C /usr/local/bin mediamtx
+fi
+install -m 644 "$SRC/deploy/mediamtx.service" /etc/systemd/system/mediamtx.service
+
+echo "== UART до політного контролера (вимикаємо консоль на serial, вмикаємо порт)"
+if command -v raspi-config >/dev/null; then
+  raspi-config nonint do_serial_cons 1 || true
+  raspi-config nonint do_serial_hw 0 || true
+fi
+CFG=/boot/firmware/config.txt; [ -f "$CFG" ] || CFG=/boot/config.txt
+# Bluetooth займає повноцінний UART (PL011); переносимо його, щоб /dev/serial0 був стабільним на 921600
+grep -q '^dtoverlay=disable-bt' "$CFG" || echo 'dtoverlay=disable-bt' >> "$CFG"
+systemctl disable --now hciuart 2>/dev/null || true
+
+echo "== pi-bridge"
+mkdir -p /opt/pi-bridge /etc/pi-bridge /etc/mavlink-router /etc/mediamtx /etc/wireguard
+cp -r "$SRC/app" "$SRC/static" "$SRC/requirements.txt" /opt/pi-bridge/
+python3 -m venv /opt/pi-bridge/venv
+/opt/pi-bridge/venv/bin/pip install -q -r /opt/pi-bridge/requirements.txt
+install -m 644 "$SRC/deploy/pi-bridge.service" /etc/systemd/system/pi-bridge.service
+
+# Початкові конфіги зі стандартних налаштувань
+(cd /opt/pi-bridge && venv/bin/python - <<'PY'
+from app import config, generators
+from app.config import atomic_write
+from pathlib import Path
+s = config.load(); config.save(s)
+atomic_write(Path("/etc/mavlink-router/main.conf"), generators.mavlink_router_conf(s))
+atomic_write(Path("/etc/mediamtx/mediamtx.yml"), generators.mediamtx_conf(s))
+PY
+)
+
+echo "== Пароль адміністратора веб-інтерфейсу"
+(cd /opt/pi-bridge && venv/bin/python -m app.setpass) || echo "Пропущено: діятиме пароль 'admin', змініть його у веб-інтерфейсі"
+
+systemctl daemon-reload
+systemctl enable --now mavlink-router mediamtx pi-bridge
+
+IP=$(hostname -I | awk '{print $1}')
+echo
+echo "Готово. Веб-інтерфейс: http://${IP}:8080"
+echo "Перезавантажте Pi, щоб застосувати налаштування UART: sudo reboot"

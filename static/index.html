@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pi Bridge</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="login" class="login hidden">
+  <form id="loginForm" class="card">
+    <h1>Pi Bridge</h1>
+    <p class="muted">Вхід у панель керування бортовим комп'ютером</p>
+    <input type="password" id="loginPw" placeholder="Пароль" autofocus>
+    <button type="submit">Увійти</button>
+    <p id="loginErr" class="err"></p>
+  </form>
+</div>
+
+<div id="appRoot" class="hidden">
+<header>
+  <div class="brand">Pi Bridge <span id="dry" class="tag warn hidden">DRY-RUN</span></div>
+  <nav id="tabs">
+    <button data-tab="status" class="active">Стан</button>
+    <button data-tab="mavlink">MAVLink</button>
+    <button data-tab="cameras">Камери</button>
+    <button data-tab="vpn">VPN</button>
+    <button data-tab="system">Система</button>
+  </nav>
+  <button id="logout" class="ghost">Вийти</button>
+</header>
+<div id="pwWarn" class="banner hidden">Використовується пароль за замовчуванням. Змініть його у вкладці «Система».</div>
+<main>
+  <!-- СТАН -->
+  <section id="tab-status">
+    <div class="grid">
+      <div class="card"><h3>Політний контролер</h3><dl id="stVehicle"></dl></div>
+      <div class="card"><h3>Зв'язок (VPN)</h3><dl id="stVpn"></dl></div>
+      <div class="card"><h3>Raspberry Pi</h3><dl id="stSys"></dl></div>
+      <div class="card"><h3>Служби</h3><dl id="stSvc"></dl></div>
+    </div>
+    <div class="card"><h3>Повідомлення автопілота</h3><pre id="stMsgs" class="log small"></pre></div>
+  </section>
+
+  <!-- MAVLINK -->
+  <section id="tab-mavlink" class="hidden">
+    <div class="card">
+      <h3>Підключення до політного контролера</h3>
+      <div class="form">
+        <label>Послідовний порт<input id="mvDev"></label>
+        <label>Швидкість, бод<select id="mvBaud">
+          <option>57600</option><option>115200</option><option>230400</option><option>460800</option>
+          <option>500000</option><option>921600</option><option>1500000</option></select></label>
+        <label class="chk"><input type="checkbox" id="mvFlow"> Апаратний контроль потоку (RTS/CTS)</label>
+        <label>TCP-сервер, порт (0 = вимкнено)<input id="mvTcp" type="number"></label>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Наземні станції (UDP)</h3>
+      <p class="muted">Normal: Pi сам надсилає пакети на адресу НС (адреса НС у VPN, напр. 10.8.0.1).
+        Server: Pi слухає порт, НС підключається сама.</p>
+      <table class="tbl"><thead><tr><th>Назва</th><th>Режим</th><th>Адреса</th><th>Порт</th><th></th></tr></thead>
+        <tbody id="mvEps"></tbody></table>
+      <button class="ghost" id="mvAdd">+ Додати</button>
+    </div>
+    <button id="mvSave">Зберегти і перезапустити mavlink-router</button>
+    <pre id="mvOut" class="log small hidden"></pre>
+  </section>
+
+  <!-- КАМЕРИ -->
+  <section id="tab-cameras" class="hidden">
+    <div id="camList"></div>
+    <button class="ghost" id="camAdd">+ Додати камеру</button>
+    <button id="camSave">Зберегти і перезапустити MediaMTX</button>
+    <pre id="camOut" class="log small hidden"></pre>
+    <div class="card">
+      <h3>Як дивитись на наземній станції</h3>
+      <p class="muted">RTSP: <code>rtsp://&lt;IP Pi у VPN&gt;:8554/&lt;назва&gt;</code> (QGroundControl, VLC, ffplay)<br>
+      WebRTC у браузері: <code>http://&lt;IP Pi&gt;:8889/&lt;назва&gt;</code><br>
+      SRT (краще для поганих каналів): <code>srt://&lt;IP Pi&gt;:8890?streamid=read:&lt;назва&gt;</code></p>
+    </div>
+  </section>
+
+  <!-- VPN -->
+  <section id="tab-vpn" class="hidden">
+    <div class="card">
+      <h3>WireGuard</h3>
+      <div class="form">
+        <label class="chk"><input type="checkbox" id="vpEn"> Увімкнути VPN</label>
+        <label>Адреса Pi у VPN<input id="vpAddr" placeholder="10.8.0.2/24"></label>
+        <label>Публічний ключ Pi (вставте на сервер/НС)
+          <div class="row"><input id="vpPub" readonly><button class="ghost" id="vpGen">Згенерувати ключ</button></div></label>
+        <label>Публічний ключ сервера / НС<input id="vpPeerPub"></label>
+        <label>Endpoint сервера (host:port)<input id="vpEndpoint" placeholder="vpn.example.com:51820"></label>
+        <label>Allowed IPs<input id="vpAllowed"></label>
+        <label>PersistentKeepalive, с<input id="vpKa" type="number"></label>
+        <label>MTU<input id="vpMtu" type="number"></label>
+        <label>Порт прослуховування (0 = довільний)<input id="vpPort" type="number"></label>
+      </div>
+      <p class="muted">Pi за мобільним модемом (LTE, NAT) — тож підключається він сам до сервера з білою IP.
+        Keepalive 25 с тримає NAT відкритим.</p>
+      <p class="warnTxt">Увага: якщо ви зараз зайшли через VPN, помилка в налаштуваннях обірве зв'язок.</p>
+    </div>
+    <button id="vpSave">Зберегти і застосувати</button>
+    <pre id="vpOut" class="log small hidden"></pre>
+  </section>
+
+  <!-- СИСТЕМА -->
+  <section id="tab-system" class="hidden">
+    <div class="card">
+      <h3>Журнали служб</h3>
+      <div class="row">
+        <select id="lgSvc"><option value="mavlink-router">mavlink-router</option><option value="mediamtx">mediamtx</option><option value="vpn">VPN</option></select>
+        <button class="ghost" id="lgLoad">Показати</button>
+        <button class="ghost" id="lgRestart">Перезапустити службу</button>
+      </div>
+      <pre id="lgOut" class="log"></pre>
+    </div>
+    <div class="card">
+      <h3>Пароль</h3>
+      <div class="form">
+        <label>Поточний пароль<input type="password" id="pwOld"></label>
+        <label>Новий пароль (від 8 символів)<input type="password" id="pwNew"></label>
+      </div>
+      <button id="pwSave">Змінити пароль</button> <span id="pwOut"></span>
+    </div>
+    <div class="card">
+      <h3>Живлення</h3>
+      <button class="danger" id="reboot">Перезавантажити Pi</button>
+    </div>
+  </section>
+</main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>
