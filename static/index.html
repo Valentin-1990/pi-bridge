@@ -36,7 +36,7 @@
   <section id="tab-status">
     <div id="stVehicles" class="grid"></div>
     <div class="grid">
-      <div class="card"><h3>Мережа камер</h3><dl id="stNet"></dl></div>
+      <div class="card"><h3>LAN-адреси</h3><dl id="stNet"></dl></div>
       <div class="card"><h3>Tailscale</h3><dl id="stVpn"></dl></div>
       <div class="card"><h3>Raspberry Pi</h3><dl id="stSys"></dl></div>
       <div class="card"><h3>Служби</h3><dl id="stSvc"></dl></div>
@@ -103,36 +103,37 @@
         <tbody id="ifRows"></tbody></table>
     </div>
     <div class="card">
-      <h3>Мережа камер (Pi як маршрутизатор)</h3>
-      <div class="form">
-        <label class="chk"><input type="checkbox" id="rtEn"> Увімкнути маршрутизатор</label>
-        <label>Порт для камер (LAN)<select id="rtIf"></select></label>
-        <label>Адреса Pi в мережі камер<input id="rtAddr" placeholder="192.168.144.1/24"></label>
-        <label class="chk"><input type="checkbox" id="rtDhcp"> Роздавати адреси (DHCP)</label>
-        <label>DHCP: перша адреса<input id="rtStart"></label>
-        <label>DHCP: остання адреса<input id="rtEnd"></label>
-        <label>Термін оренди, год<input id="rtLease" type="number"></label>
-        <label class="chk"><input type="checkbox" id="rtTs"> Доступ до камер з НС через Tailscale</label>
-        <label class="chk"><input type="checkbox" id="rtNet"> Пускати камери в інтернет</label>
+      <h3>Додаткові адреси на порту (LAN alias)</h3>
+      <p class="muted">Камери зі статичними адресами з різних підмереж можна вмикати в один порт Pi (через комутатор).
+        Додайте Pi по адресі в кожній з цих підмереж, і він бачитиме всі камери напряму. Основна адреса порту
+        (від роутера по DHCP) залишається, з'єднання не розривається. Адресу для Pi беріть вільну, яку не займає
+        жодна камера (наприклад, <code>.200</code>).</p>
+      <table class="tbl"><thead><tr><th>Порт</th><th>Адреса Pi / маска</th><th>Опис</th><th title="Доступ до цієї підмережі з НС через Tailscale">Tailscale</th><th>Стан</th><th></th></tr></thead>
+        <tbody id="alRows"></tbody></table>
+      <p id="alEmpty" class="muted">Додаткових адрес немає.</p>
+      <div class="row">
+        <button class="ghost" id="alAdd">+ Додати адресу</button>
+        <select id="alPreset" style="max-width:340px">
+          <option value="">Швидко додати для типових камер…</option>
+          <option value="192.168.144.200/24|SIYI (камери/гімбали 192.168.144.x)">SIYI — 192.168.144.x</option>
+          <option value="192.168.1.200/24|Hikvision / Dahua за замовчуванням (192.168.1.64 / .108)">Hikvision (.64) / Dahua (.108) — 192.168.1.x</option>
+          <option value="192.0.0.200/24|Hikvision неактивована (192.0.0.64)">Hikvision неактивована — 192.0.0.64</option>
+          <option value="192.168.0.200/24|Камери 192.168.0.x">192.168.0.x</option>
+          <option value="10.0.0.200/24|Камери 10.0.0.x">10.0.0.x</option>
+        </select>
       </div>
-      <p class="muted">Камери підключаються до цього порту напряму або через комутатор. Pi роздає їм адреси, а НС бачить їх
-        за їхніми IP (наприклад, <code>rtsp://192.168.144.101:554/...</code>) через Tailscale, як у локальній мережі.
-        Інтернет камерам за замовчуванням закрито: дешеві камери часто «дзвонять додому» і витрачають LTE-трафік.</p>
-      <p id="rtRoute" class="muted"></p>
+      <p class="muted" style="margin-top:10px">Позначка <b>Tailscale</b> відкриває НС доступ до підмережі: камери видно
+        за їхніми IP, працюють веб-інтерфейс камери і RTSP напряму. Маршрут треба <b>один раз схвалити</b> в admin console
+        Tailscale: Machines → цей Pi → Edit route settings. На НС з Linux потрібен <code>tailscale up --accept-routes</code>.
+        Підмережа камер не повинна збігатися з домашньою мережею НС.</p>
     </div>
-    <div class="card">
-      <h3>Закріплені адреси</h3>
-      <p class="muted">Камера з закріпленою адресою завжди отримує ту саму IP, тож RTSP-посилання не зміниться після перезавантаження.</p>
-      <table class="tbl"><thead><tr><th>MAC</th><th>IP</th><th>Назва</th><th></th></tr></thead><tbody id="slRows"></tbody></table>
-      <button class="ghost" id="slAdd">+ Додати</button>
-    </div>
-    <button id="rtSave">Зберегти і застосувати</button>
-    <pre id="rtOut" class="log small hidden"></pre>
+    <button id="alSave">Зберегти і застосувати</button>
+    <pre id="alOut" class="log small hidden"></pre>
     <div class="card" style="margin-top:12px">
-      <h3>Пристрої в мережі камер</h3>
+      <h3>Пристрої в підмережах камер</h3>
       <div class="row"><button class="ghost" id="devScan">Шукати пристрої</button>
-        <span id="devState" class="muted">Пошук: ARP по всій підмережі, ONVIF-запит, перевірка портів RTSP/HTTP. Займає 3–6 с.</span></div>
-      <table class="tbl" style="margin-top:10px"><thead><tr><th>IP</th><th>Пристрій</th><th>MAC</th><th>Порти</th><th>Адреса</th><th></th></tr></thead>
+        <span id="devState" class="muted">ARP-опитування кожної підмережі, ONVIF-запит, перевірка портів RTSP/HTTP. Займає 3–6 с.</span></div>
+      <table class="tbl" style="margin-top:10px"><thead><tr><th>IP</th><th>Пристрій</th><th>MAC</th><th>Порти</th><th>Підмережа</th><th></th></tr></thead>
         <tbody id="devRows"></tbody></table>
     </div>
   </section>
@@ -179,7 +180,7 @@
     <div class="card">
       <h3>Журнали служб</h3>
       <div class="row">
-        <select id="lgSvc"><option value="mavlink-router">mavlink-router</option><option value="mediamtx">mediamtx</option><option value="tailscale">tailscaled</option><option value="dhcp">DHCP камер (dnsmasq)</option></select>
+        <select id="lgSvc"><option value="mavlink-router">mavlink-router</option><option value="mediamtx">mediamtx</option><option value="tailscale">tailscaled</option></select>
         <button class="ghost" id="lgLoad">Показати</button>
         <button class="ghost" id="lgRestart">Перезапустити службу</button>
       </div>

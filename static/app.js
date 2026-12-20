@@ -75,14 +75,12 @@ async function refresh() {
   st.vehicles.filter((v) => !used.has(v.sysid)).forEach((v) => box.appendChild(vehicleCard(`Апарат SYSID ${v.sysid}`, v)));
   if (!box.children.length) box.appendChild(vehicleCard("Політний контролер", null));
 
-  const rt = st.router;
-  dl($("stNet"), !rt.enabled ? [["Маршрутизатор", "вимкнено", "muted"]] : [
-    ["LAN", `${rt.interface} · ${rt.address}`, rt.has_ip ? "" : "bad"],
-    ["Порт", rt.link === "UP" ? "підключено" : rt.link, rt.link === "UP" ? "ok" : "bad"],
-    ["Пристроїв", rt.clients],
-    ["Інтернет (uplink)", rt.uplinks.length ? rt.uplinks.map((u) => `${u.name} (${u.kind})`).join(", ") : "немає", rt.uplinks.length ? "ok" : "bad"],
-    ["Доступ з НС", { approved: "через Tailscale", pending: "очікує схвалення маршруту", off: "вимкнено" }[rt.tailscale_route], rt.tailscale_route === "approved" ? "ok" : rt.tailscale_route === "pending" ? "warn" : ""],
-    ["Камерам інтернет", rt.cameras_internet ? "дозволено" : "заборонено"]]);
+  const nt = st.network;
+  const nrows = nt.aliases.map((a) => [`${a.interface} ${a.address}`,
+    (a.active ? "активна" : "не застосована") + (a.advertise ? (a.tailscale_route === "approved" ? " · НС бачить" : " · маршрут не схвалено") : ""),
+    !a.active ? "bad" : a.advertise && a.tailscale_route !== "approved" ? "warn" : "ok"]);
+  nrows.push(["Інтернет (uplink)", nt.uplinks.length ? nt.uplinks.map((u) => `${u.name} (${u.kind})`).join(", ") : "немає", nt.uplinks.length ? "ok" : "bad"]);
+  dl($("stNet"), nt.aliases.length ? nrows : [["Додаткових адрес", "немає", "muted"], ...nrows]);
   const t = st.tailscale;
   const tsOk = t.state === "Running";
   const rows = [["Стан", { Running: "підключено", NeedsLogin: "потрібен вхід", Stopped: "зупинено", NotInstalled: "не встановлено" }[t.state] || t.state, tsOk ? "ok" : "bad"]];
@@ -98,6 +96,7 @@ async function refresh() {
   ]);
   dl($("stSvc"), Object.entries(st.services).map(([k, x]) => [k, x, x === "active" ? "ok" : x === "dry-run" ? "warn" : "bad"]));
   if (!$("tab-vpn").classList.contains("hidden")) loadTailscale();
+  alStatus(st.network.aliases);
 }
 
 // ---------- MAVLink: політники ----------
@@ -250,81 +249,87 @@ function camCard(c = { name: "cam" + ($("camList").children.length + 1), enabled
 $("camAdd").onclick = () => camCard();
 $("camSave").onclick = () => save("camOut", "/api/config/cameras", { cameras: [...$("camList").children].map((d) => d.collect()) });
 
-// ---------- Мережа / маршрутизатор ----------
+// ---------- Мережа: LAN-аліаси ----------
 const kindTxt = { ethernet: "Ethernet", wifi: "Wi-Fi", lte: "LTE-модем", "usb-net": "USB-мережа (модем/телефон)", tailscale: "Tailscale" };
+let ifCache = [];
 async function loadInterfaces() {
-  const ifs = await api("GET", "/api/router/interfaces");
-  const lan = $("rtIf").value || cfg?.router.interface;
-  $("ifRows").innerHTML = ifs.map((i) => `<tr><td><b>${esc(i.name)}</b></td><td>${esc(kindTxt[i.kind] || i.kind)}</td>
-    <td class="${i.state === "UP" || i.state === "UNKNOWN" ? "ok" : "muted"}">${esc(i.state)}</td><td>${esc(i.ipv4.join(", ") || "—")}</td>
-    <td>${i.uplink ? '<span class="ok">інтернет</span>' : ""}${cfg?.router.enabled && i.name === cfg.router.interface ? '<span class="warn">камери</span>' : ""}</td></tr>`).join("");
-  $("rtIf").innerHTML = ifs.filter((i) => ["ethernet", "usb-net"].includes(i.kind))
-    .map((i) => `<option value="${esc(i.name)}">${esc(i.name)} — ${esc(kindTxt[i.kind])}${i.uplink ? " (зараз інтернет!)" : ""}</option>`).join("");
-  if (lan) $("rtIf").value = lan;
+  ifCache = await api("GET", "/api/network/interfaces");
+  const aliasIps = new Set((cfg?.network.aliases || []).map((a) => `${a.interface}|${a.address}`));
+  $("ifRows").innerHTML = ifCache.map((i) => `<tr><td><b>${esc(i.name)}</b></td><td>${esc(kindTxt[i.kind] || i.kind)}</td>
+    <td class="${i.state === "UP" || i.state === "UNKNOWN" ? "ok" : "muted"}">${esc(i.state)}</td>
+    <td>${i.ipv4.map((a) => aliasIps.has(`${i.name}|${a}`) ? `${esc(a)} <span class="muted small">alias</span>` : esc(a)).join("<br>") || "—"}</td>
+    <td>${i.uplink ? '<span class="ok">інтернет</span>' : ""}</td></tr>`).join("");
+  document.querySelectorAll("#alRows .ai").forEach(fillIfSelect);
 }
-function slRow(l = { mac: "", ip: "", name: "" }) {
+function fillIfSelect(sel) {
+  const cur = sel.value || sel.dataset.v || "eth0";
+  const opts = ifCache.filter((i) => !["tailscale", "lte"].includes(i.kind));
+  if (!opts.some((i) => i.name === cur)) opts.push({ name: cur, kind: "?" });
+  sel.innerHTML = opts.map((i) => `<option value="${esc(i.name)}">${esc(i.name)}</option>`).join("");
+  sel.value = cur;
+}
+function alRow(a = { interface: "eth0", address: "", label: "", advertise: true }) {
   const tr = document.createElement("tr");
-  tr.innerHTML = `<td><input class="sm" value="${esc(l.mac)}" placeholder="aa:bb:cc:dd:ee:ff"></td><td><input class="si" value="${esc(l.ip)}"></td>
-    <td><input class="sn" value="${esc(l.name)}" placeholder="cam-front"></td><td><button class="ghost del">✕</button></td>`;
-  tr.querySelector(".del").onclick = () => tr.remove();
-  $("slRows").appendChild(tr);
+  tr.innerHTML = `<td><select class="ai" data-v="${esc(a.interface)}" style="width:90px"></select></td>
+    <td><input class="aa" value="${esc(a.address)}" placeholder="192.168.144.200/24"></td>
+    <td><input class="al" value="${esc(a.label)}" placeholder="напр. SIYI камери"></td>
+    <td><input type="checkbox" class="at" ${a.advertise ? "checked" : ""}></td>
+    <td class="as small muted">новий</td><td><button class="ghost del">✕</button></td>`;
+  fillIfSelect(tr.querySelector(".ai"));
+  tr.querySelector(".del").onclick = () => { tr.remove(); alEmpty(); };
+  $("alRows").appendChild(tr); alEmpty();
+  return tr;
 }
-$("slAdd").onclick = () => slRow();
-function routerBody() {
-  return { enabled: $("rtEn").checked, interface: $("rtIf").value, address: $("rtAddr").value.trim(), dhcp: $("rtDhcp").checked,
-    dhcp_start: $("rtStart").value.trim(), dhcp_end: $("rtEnd").value.trim(), lease_hours: +$("rtLease").value,
-    advertise_tailscale: $("rtTs").checked, cameras_internet: $("rtNet").checked,
-    static_leases: [...$("slRows").children].map((tr) => ({ mac: tr.querySelector(".sm").value.trim(), ip: tr.querySelector(".si").value.trim(), name: tr.querySelector(".sn").value.trim() })) };
-}
-$("rtSave").onclick = async () => {
-  const body = routerBody();
-  if (!confirm(`Застосувати налаштування мережі? Інтерфейс ${body.interface} отримає адресу ${body.address}. Пристрої, підключені до нього, втратять поточну адресу.`)) return;
-  const out = $("rtOut"); out.className = "log small"; out.textContent = "Застосування…";
-  const send = async (force) => {
-    try {
-      const r = await api("PUT", "/api/config/router" + (force ? "?force=true" : ""), body);
-      out.textContent = (r.ok ? "✓ Застосовано\n" : "✗ Є помилки:\n") + (r.output || ""); out.classList.add(r.ok ? "ok" : "bad");
-      cfg.router = body; loadInterfaces(); refresh();
-    } catch (e) {
-      if (e.status === 409 && confirm(e.message + "\n\nВи впевнені? Застосувати все одно?")) return send(true);
-      out.textContent = "✗ " + e.message; out.classList.add("bad");
-    }
-  };
-  send(false);
+const alEmpty = () => $("alEmpty").classList.toggle("hidden", $("alRows").children.length > 0);
+$("alAdd").onclick = () => alRow().querySelector(".aa").focus();
+$("alPreset").onchange = (e) => {
+  if (!e.target.value) return;
+  const [address, label] = e.target.value.split("|");
+  alRow({ interface: "eth0", address, label, advertise: true });
+  e.target.value = "";
 };
+function alStatus(list) {  // стан із /api/status → у таблицю
+  [...$("alRows").children].forEach((tr) => {
+    const x = list.find((a) => a.interface === tr.querySelector(".ai").value && a.address === tr.querySelector(".aa").value.trim());
+    const td = tr.querySelector(".as");
+    if (!x) { td.textContent = "не збережено"; td.className = "as small warn"; return; }
+    td.textContent = (x.active ? "активна" : x.link !== "UP" ? "порт не підключено" : "не застосована") +
+      (x.advertise ? (x.tailscale_route === "approved" ? ", НС бачить" : ", чекає схвалення") : "");
+    td.className = "as small " + (!x.active ? "bad" : x.advertise && x.tailscale_route !== "approved" ? "warn" : "ok");
+  });
+}
+$("alSave").onclick = () => save("alOut", "/api/config/network", {
+  aliases: [...$("alRows").children].map((tr) => ({ interface: tr.querySelector(".ai").value, address: tr.querySelector(".aa").value.trim(),
+    label: tr.querySelector(".al").value.trim(), advertise: tr.querySelector(".at").checked })),
+}).then(async () => { cfg = await api("GET", "/api/config"); loadInterfaces(); refresh(); });
 $("devScan").onclick = async () => {
   $("devScan").disabled = true; $("devState").textContent = "Пошук…";
   try {
-    const devs = await api("GET", "/api/router/devices?deep=true");
-    $("devState").textContent = devs.length ? `Знайдено пристроїв: ${devs.length}` : (cfg.router.enabled ? "Пристроїв не знайдено" : "Спершу увімкніть маршрутизатор і збережіть");
+    const devs = await api("GET", "/api/network/devices?deep=true");
+    $("devState").textContent = devs.length ? `Знайдено пристроїв: ${devs.length}` : (cfg.network.aliases.length ? "Пристроїв не знайдено" : "Спершу додайте й збережіть адреси для підмереж камер");
     renderDevices(devs);
   } catch (e) { $("devState").textContent = e.message; } finally { $("devScan").disabled = false; }
 };
 function renderDevices(devs) {
   $("devRows").innerHTML = devs.map((d, i) => {
-    const title = [d.name, d.model].filter(Boolean).join(" ") || d.static_name || d.hostname || "невідомий пристрій";
+    const title = [d.name, d.model].filter(Boolean).join(" ") || "невідомий пристрій";
     const rtsp = (d.ports || []).find((p) => p.startsWith("RTSP"));
     return `<tr><td><b>${esc(d.ip)}</b><div class="small ${d.online === false ? "muted" : "ok"}">${d.online === false ? "не відповідає" : "онлайн"}</div></td>
       <td>${esc(title)}${d.onvif ? ' <span class="tag ok">ONVIF</span>' : ""}</td>
       <td class="small">${esc(d.mac || "—")}</td><td class="small">${esc((d.ports || []).join(", ") || "—")}</td>
-      <td class="small">${d.static ? '<span class="ok">закріплена</span>' : d.dhcp ? "DHCP" + (d.lease_expires_s != null ? `, ще ${dur(d.lease_expires_s)}` : "") : "статична на камері"}</td>
-      <td class="row">${d.mac && !d.static ? `<button class="ghost" data-pin="${i}">Закріпити</button>` : ""}
-        ${rtsp || d.onvif ? `<button class="ghost" data-cam="${i}">Додати камеру</button>` : ""}
+      <td class="small">${esc(d.subnet)}${d.subnet_label ? `<div class="muted">${esc(d.subnet_label)}</div>` : ""}</td>
+      <td class="row">${rtsp || d.onvif ? `<button class="ghost" data-cam="${i}">Додати камеру</button>` : ""}
         ${(d.ports || []).some((p) => p.startsWith("HTTP")) ? `<a class="ghost btnlink" href="http://${esc(d.ip)}/" target="_blank" rel="noopener">Веб</a>` : ""}</td></tr>`;
   }).join("") || `<tr><td colspan="6" class="muted">—</td></tr>`;
-  $("devRows").querySelectorAll("[data-pin]").forEach((b) => b.onclick = () => {
-    const d = devs[+b.dataset.pin];
-    slRow({ mac: d.mac, ip: d.ip, name: (d.hostname || d.name || "").replace(/[^a-zA-Z0-9-]/g, "").slice(0, 32) });
-    b.replaceWith(Object.assign(document.createElement("span"), { className: "warn small", textContent: "додано — збережіть" }));
-  });
   $("devRows").querySelectorAll("[data-cam]").forEach((b) => b.onclick = () => {
     const d = devs[+b.dataset.cam];
     const port = (d.ports || []).find((p) => p.startsWith("RTSP"))?.split(":")[1] || "554";
     document.querySelector('#tabs [data-tab="cameras"]').click();
     camCard({ name: nextName("cam", '#camList [data-k="name"]'), enabled: true, type: "rtsp", url: `rtsp://${d.ip}:${port}/`,
-      width: 1280, height: 720, fps: 30, bitrate_kbps: 2000, csi_id: 0, device: "/dev/video0", encoder: "h264_v4l2m2m", hint_ip: d.ip, hint_port: port, hint_vendor: `${d.name} ${d.model}` });
+      width: 1280, height: 720, fps: 30, bitrate_kbps: 2000, csi_id: 0, device: "/dev/video0", encoder: "h264_v4l2m2m",
+      hint_ip: d.ip, hint_port: port, hint_vendor: `${d.name || ""} ${d.model || ""}` });
     $("camOut").classList.remove("hidden"); $("camOut").className = "log small warn";
-    $("camOut").textContent = "Камеру додано. Допишіть шлях потоку в RTSP URL (є шаблони для популярних виробників) і натисніть «Зберегти».";
+    $("camOut").textContent = "Камеру додано. Перевірте RTSP URL (є шаблони для популярних виробників), впишіть пароль і натисніть «Зберегти».";
   });
 }
 document.querySelector('#tabs [data-tab="net"]').addEventListener("click", () => loadInterfaces().catch(() => {}));
@@ -397,11 +402,7 @@ async function loadConfig() {
   $("fcRows").innerHTML = ""; m.flight_controllers.forEach(fcRow); fcCheck();
   $("mvEps").innerHTML = ""; m.gcs_endpoints.forEach(epRow);
   $("camList").innerHTML = ""; cfg.cameras.cameras.forEach(camCard);
-  const r = cfg.router;
-  $("rtEn").checked = r.enabled; $("rtAddr").value = r.address; $("rtDhcp").checked = r.dhcp; $("rtStart").value = r.dhcp_start;
-  $("rtEnd").value = r.dhcp_end; $("rtLease").value = r.lease_hours; $("rtTs").checked = r.advertise_tailscale; $("rtNet").checked = r.cameras_internet;
-  $("slRows").innerHTML = ""; r.static_leases.forEach(slRow);
-  $("rtRoute").innerHTML = "Якщо увімкнено доступ через Tailscale, маршрут до мережі камер треба <b>один раз схвалити</b> в admin console Tailscale: Machines → цей Pi → Edit route settings. На НС з Linux потрібен <code>tailscale up --accept-routes</code>; Windows, macOS, Android та iOS приймають маршрути самі.";
+  $("alRows").innerHTML = ""; cfg.network.aliases.forEach(alRow); alEmpty();
   loadInterfaces().catch(() => {});
   const t = cfg.tailscale;
   $("tsHost").value = t.hostname; $("tsSsh").checked = t.ssh; $("tsDns").checked = t.accept_dns;

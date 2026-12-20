@@ -7,8 +7,8 @@ from fastapi.staticfiles import StaticFiles
 
 import os
 
-from . import auth, config, router, services, tailscale
-from .models import (CameraSettings, Login, MavlinkSettings, PasswordChange, RouterSettings,
+from . import auth, config, network, services, tailscale
+from .models import (CameraSettings, Login, MavlinkSettings, NetworkSettings, PasswordChange,
                      TailscaleLogin, TailscaleSettings)
 from .scanner import ScanJob
 from .telemetry import Telemetry
@@ -21,8 +21,7 @@ authed = [Depends(auth.require_auth)]
 
 
 def ts_routes(s) -> list[str]:
-    r = s.router
-    return [r.network] if r.enabled and r.advertise_tailscale else []
+    return sorted({a.network for a in s.network.aliases if a.advertise})
 
 
 @app.get("/")
@@ -77,28 +76,20 @@ def status():
         "tailscale": {k: ts.get(k) for k in ("installed", "state", "hostname", "dns", "ips", "health")}
                      | {"peers_online": sum(p["online"] for p in ts.get("peers", [])),
                         "gcs_paths": [p for p in ts.get("peers", []) if p["active"]]},
-        "router": _router_status(s, ts),
+        "network": _network_status(s, ts),
         "system": services.system_info(),
         "default_password": not s.password_hash,
         "dry_run": config.DRY_RUN,
     }
 
 
-def _router_status(s, ts) -> dict:
-    r = s.router
-    if not r.enabled:
-        return {"enabled": False}
-    ifs = {i["name"]: i for i in router.interfaces()}
-    lan = ifs.get(r.interface, {})
-    devs = router.devices(r)
-    route = "off"
-    if r.advertise_tailscale:
-        route = "approved" if r.network in ts.get("primary_routes", []) else "pending"
-    return {"enabled": True, "interface": r.interface, "address": r.address,
-            "link": lan.get("state", "відсутній"), "has_ip": r.address in lan.get("ipv4", []),
-            "clients": sum(1 for d in devs if d.get("online", d.get("dhcp"))),
-            "uplinks": [{"name": i["name"], "kind": i["kind"], "ipv4": i["ipv4"]} for i in ifs.values() if i["uplink"]],
-            "cameras_internet": r.cameras_internet, "tailscale_route": route}
+def _network_status(s, ts) -> dict:
+    approved = set(ts.get("primary_routes", []))
+    al = network.alias_status(s.network)
+    for a in al:
+        a["tailscale_route"] = ("approved" if a["network"] in approved else "pending") if a["advertise"] else "off"
+    return {"aliases": al,
+            "uplinks": [{"name": i["name"], "kind": i["kind"], "ipv4": i["ipv4"]} for i in network.interfaces() if i["uplink"]]}
 
 
 # ---------------- налаштування ----------------
@@ -106,7 +97,7 @@ def _router_status(s, ts) -> dict:
 def get_config():
     s = config.load()
     return {"mavlink": s.mavlink.model_dump(), "cameras": s.cameras.model_dump(),
-            "tailscale": s.tailscale.model_dump(), "router": s.router.model_dump()}
+            "tailscale": s.tailscale.model_dump(), "network": s.network.model_dump()}
 
 
 def _result(code: int, out: str):
@@ -127,6 +118,8 @@ def put_cameras(body: CameraSettings):
     for c in body.cameras:
         if c.type == "rtsp" and not c.url:
             raise HTTPException(422, f"Камера {c.name}: вкажіть RTSP URL")
+        if c.type == "rtsp" and "ПАРОЛЬ" in c.url:
+            raise HTTPException(422, f"Камера {c.name}: замініть ПАРОЛЬ у RTSP URL на справжній пароль камери")
     s = config.load(); s.cameras = body; config.save(s)
     return _result(*services.apply("mediamtx", s))
 
@@ -154,32 +147,28 @@ def scan_state():
     return scan_job.snapshot()
 
 
-# ---------------- маршрутизатор / мережа камер ----------------
-@app.get("/api/router/interfaces", dependencies=authed)
-def router_interfaces():
-    return router.interfaces()
+# ---------------- мережа: LAN-аліаси ----------------
+@app.get("/api/network/interfaces", dependencies=authed)
+def net_interfaces():
+    return network.interfaces()
 
 
-@app.put("/api/config/router", dependencies=authed)
-def put_router(body: RouterSettings, force: bool = False):
-    if body.enabled:
-        problem = router.check_conflicts(body, force, config.load().router)
-        if problem:
-            # 409 + needs_force: інтерфейс-uplink; інтерфейс можна підтвердити свідомо
-            uplink = "інтернет" in problem
-            raise HTTPException(409 if uplink else 422, problem)
-    s = config.load(); s.router = body; config.save(s)
-    code, out = router.apply(body)
+@app.put("/api/config/network", dependencies=authed)
+def put_network(body: NetworkSettings):
+    s = config.load()
+    problem = network.check_conflicts(body, s.network)
+    if problem:
+        raise HTTPException(422, problem)
+    old = s.network
+    s.network = body; config.save(s)
+    code, out = network.apply(body, old)
     c2, o2 = tailscale.apply(s.tailscale, ts_routes(s))
     return _result(code or c2, out + ("\n" + o2 if o2 else ""))
 
 
-@app.get("/api/router/devices", dependencies=authed)
-def router_devices(deep: bool = False):
-    r = config.load().router
-    if not r.enabled:
-        return []
-    return router.devices(r, deep)
+@app.get("/api/network/devices", dependencies=authed)
+def net_devices(deep: bool = False):
+    return network.devices(config.load().network, deep)
 
 
 # ---------------- Tailscale ----------------

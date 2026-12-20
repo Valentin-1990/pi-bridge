@@ -36,9 +36,6 @@ fi
 echo "Порт: ${PORT}"
 
 echo "== Нові залежності"
-need=()
-for p in dnsmasq-base nftables; do dpkg -s "$p" >/dev/null 2>&1 || need+=("$p"); done
-if [ ${#need[@]} -gt 0 ]; then apt-get update && apt-get install -y "${need[@]}"; fi
 if ! command -v tailscale >/dev/null; then
   curl -fsSL https://tailscale.com/install.sh | sh
   systemctl enable --now tailscaled
@@ -52,11 +49,27 @@ cp -r "$SRC/app" "$SRC/static" "$SRC/requirements.txt" /opt/pi-bridge/
 
 echo "== Служби"
 sed "s/__PORT__/${PORT}/" "$SRC/deploy/pi-bridge.service" > "$UNIT"
-install -m 644 "$SRC/deploy/pi-bridge-dnsmasq.service" "$SRC/deploy/pi-bridge-router.service" \
-               "$SRC/deploy/mediamtx.service" /etc/systemd/system/
-[ -f /etc/pi-bridge/router.nft ] || printf 'table inet pibridge\ndelete table inet pibridge\n' > /etc/pi-bridge/router.nft
+install -m 644 "$SRC/deploy/mediamtx.service" /etc/systemd/system/
+
+# Попередня версія мала режим маршрутизатора (DHCP-сервер + NAT). Тепер замість нього — LAN-аліаси.
+for u in pi-bridge-dnsmasq pi-bridge-router; do
+  if [ -f "/etc/systemd/system/$u.service" ]; then
+    systemctl disable --now "$u" 2>/dev/null || true
+    rm -f "/etc/systemd/system/$u.service"
+    echo "Вимкнено службу старого режиму маршрутизатора: $u"
+  fi
+done
+command -v nft >/dev/null && nft delete table inet pibridge 2>/dev/null && echo "Прибрано правила NAT старого маршрутизатора" || true
+rm -f /etc/pi-bridge/router.nft /etc/pi-bridge/dnsmasq.conf
+if nmcli -t -f NAME connection show 2>/dev/null | grep -qx pibridge-lan; then
+  echo
+  echo "УВАГА: є мережевий профіль 'pibridge-lan' від старого режиму маршрутизатора."
+  echo "Він тримає на порту статичну адресу без DHCP. Якщо він не потрібен, видаліть його"
+  echo "(порт знову отримає адресу від роутера):  sudo nmcli connection delete pibridge-lan"
+  echo "Робіть це не через той самий порт — зв'язок на ньому на мить зникне."
+fi
 systemctl daemon-reload
-systemctl enable -q pi-bridge pi-bridge-router
+systemctl enable -q pi-bridge
 systemctl start pi-bridge
 
 if systemctl is-active -q wg-quick@wg0 2>/dev/null; then

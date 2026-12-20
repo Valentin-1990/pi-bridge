@@ -16,7 +16,7 @@ ARCH="$(uname -m)"; [ "$ARCH" = "aarch64" ] && MTX_ARCH=arm64 || MTX_ARCH=armv7
 echo "== Пакети"
 apt-get update
 apt-get install -y python3-venv python3-dev git meson ninja-build pkg-config gcc g++ \
-                   ffmpeg curl jq dnsmasq-base nftables
+                   ffmpeg curl jq
 
 echo "== mavlink-router"
 if ! command -v mavlink-routerd >/dev/null; then
@@ -61,9 +61,6 @@ cp -r "$SRC/app" "$SRC/static" "$SRC/requirements.txt" /opt/pi-bridge/
 python3 -m venv /opt/pi-bridge/venv
 /opt/pi-bridge/venv/bin/pip install -q -r /opt/pi-bridge/requirements.txt
 sed "s/__PORT__/${PORT}/" "$SRC/deploy/pi-bridge.service" > /etc/systemd/system/pi-bridge.service
-install -m 644 "$SRC/deploy/pi-bridge-dnsmasq.service" "$SRC/deploy/pi-bridge-router.service" /etc/systemd/system/
-# порожній набір правил, щоб служба правил стартувала до першого налаштування
-[ -f /etc/pi-bridge/router.nft ] || printf 'table inet pibridge\ndelete table inet pibridge\n' > /etc/pi-bridge/router.nft
 
 # Початкові конфіги зі стандартних налаштувань
 (cd /opt/pi-bridge && venv/bin/python - <<'PY'
@@ -84,7 +81,7 @@ else
 fi
 
 systemctl daemon-reload
-systemctl enable --now mavlink-router mediamtx pi-bridge pi-bridge-router
+systemctl enable --now mavlink-router mediamtx pi-bridge
 
 IP=$(hostname -I | awk '{print $1}')
 echo
