@@ -59,7 +59,9 @@ def _camera_path(c: Camera) -> list[str]:
                f"-f rtsp rtsp://localhost:$RTSP_PORT/$MTX_PATH")
         lines += [f"    runOnInit: {_q(cmd)}", "    runOnInitRestart: yes"]
     else:  # rtsp (IP-камера)
-        lines += [f"    source: {_q(c.url)}", "    rtspTransport: tcp", "    sourceOnDemand: yes"]
+        # Камера в локальній мережі: тягнемо потік постійно — НС підключається миттєво,
+        # а стан «є відео / немає» у веб-інтерфейсі відповідає дійсності.
+        lines += [f"    source: {_q(c.url)}", "    rtspTransport: tcp"]
     return lines
 
 

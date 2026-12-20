@@ -2,12 +2,12 @@ import asyncio
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response as RawResponse
 from fastapi.staticfiles import StaticFiles
 
 import os
 
-from . import auth, config, network, services, tailscale
+from . import auth, config, network, services, tailscale, video
 from .models import (CameraSettings, Login, MavlinkSettings, NetworkSettings, PasswordChange,
                      TailscaleLogin, TailscaleSettings)
 from .scanner import ScanJob
@@ -122,6 +122,23 @@ def put_cameras(body: CameraSettings):
             raise HTTPException(422, f"Камера {c.name}: замініть ПАРОЛЬ у RTSP URL на справжній пароль камери")
     s = config.load(); s.cameras = body; config.save(s)
     return _result(*services.apply("mediamtx", s))
+
+
+# ---------------- відео: стан і кадри для перегляду ----------------
+@app.get("/api/cameras/status", dependencies=authed)
+def cameras_status():
+    cams = [c for c in config.load().cameras.cameras if c.enabled]
+    return {c.name: video.info(c.name, i) for i, c in enumerate(cams)}
+
+
+@app.get("/api/cameras/{name}/snapshot", dependencies=authed)
+def camera_snapshot(name: str):
+    if name not in {c.name for c in config.load().cameras.cameras if c.enabled}:
+        raise HTTPException(404, "Камеру не збережено або вимкнено")
+    img, err = video.snapshot(name)
+    if img is None:
+        raise HTTPException(503, err)
+    return RawResponse(img, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 # ---------------- автопошук політників ----------------

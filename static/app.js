@@ -222,8 +222,13 @@ function camCard(c = { name: "cam" + ($("camList").children.length + 1), enabled
     <label data-show="csi usb">Висота<input data-k="height" type="number" value="${c.height}"></label>
     <label data-show="csi usb">FPS<input data-k="fps" type="number" value="${c.fps}"></label>
     <label data-show="csi usb">Бітрейт, кбіт/с<input data-k="bitrate_kbps" type="number" value="${c.bitrate_kbps}"></label>
-    <div class="row"><button class="ghost prev">Перегляд</button><button class="ghost del">Видалити</button></div>
-  </div><div class="preview">немає перегляду</div></div>`;
+    <div class="row"><button class="ghost del">Видалити</button></div>
+  </div><div>
+    <div class="preview"><img class="snap hidden" alt=""><span class="pmsg">…</span></div>
+    <div class="vinfo small muted"></div>
+    <div class="vwarn small warnTxt"></div>
+    <div class="row" style="margin-top:6px"><button class="ghost m-snap seg on">Кадри</button><button class="ghost m-live seg">Живе відео (WebRTC)</button></div>
+  </div></div>`;
   const q = (k) => d.querySelector(`[data-k="${k}"]`);
   q("type").value = c.type; q("encoder").value = c.encoder;
   d.querySelector(".tpl").onchange = (e) => { if (e.target.value) { q("url").value = e.target.value; q("url").focus(); } };
@@ -235,10 +240,23 @@ function camCard(c = { name: "cam" + ($("camList").children.length + 1), enabled
   const upd = () => d.querySelectorAll("[data-show]").forEach((el) => el.classList.toggle("hidden", !el.dataset.show.split(" ").includes(q("type").value)));
   q("type").onchange = upd; upd();
   d.querySelector(".del").onclick = () => d.remove();
-  d.querySelector(".prev").onclick = () => {
+  d.mode = "snap";
+  const setMode = (m) => {
+    d.mode = m;
+    d.querySelector(".m-snap").classList.toggle("on", m === "snap");
+    d.querySelector(".m-live").classList.toggle("on", m === "live");
     const box = d.querySelector(".preview");
-    box.innerHTML = `<iframe src="${location.protocol}//${location.hostname}:8889/${encodeURIComponent(q("name").value)}/" allow="autoplay"></iframe>`;
+    box.querySelector("iframe")?.remove();
+    if (m === "live") {
+      box.querySelector(".snap").classList.add("hidden");
+      box.querySelector(".pmsg").textContent = "";
+      const f = document.createElement("iframe");
+      f.src = `${location.protocol}//${location.hostname}:8889/${encodeURIComponent(q("name").value)}/`;
+      f.allow = "autoplay"; box.appendChild(f);
+    }
   };
+  d.querySelector(".m-snap").onclick = () => setMode("snap");
+  d.querySelector(".m-live").onclick = () => setMode("live");
   d.collect = () => {
     const o = {};
     d.querySelectorAll("[data-k]").forEach((el) => o[el.dataset.k] = el.type === "checkbox" ? el.checked : el.type === "number" ? +el.value : el.value);
@@ -247,7 +265,55 @@ function camCard(c = { name: "cam" + ($("camList").children.length + 1), enabled
   $("camList").appendChild(d);
 }
 $("camAdd").onclick = () => camCard();
-$("camSave").onclick = () => save("camOut", "/api/config/cameras", { cameras: [...$("camList").children].map((d) => d.collect()) });
+$("camSave").onclick = () => save("camOut", "/api/config/cameras", { cameras: [...$("camList").children].map((d) => d.collect()) })
+  .then(async () => { cfg = await api("GET", "/api/config"); });
+
+// ---------- перегляд камер: кадри через порт веб-інтерфейсу + стан потоку ----------
+const camsVisible = () => !$("tab-cameras").classList.contains("hidden") && !document.hidden;
+const savedCam = (d) => {
+  const o = d.collect();
+  const c = (cfg?.cameras.cameras || []).find((x) => x.name === o.name);
+  return c && c.enabled && c.type === o.type && (o.type !== "rtsp" || c.url === o.url) ? c : null;
+};
+let snapLoop = false;
+async function runSnapshots() {
+  if (snapLoop) return; snapLoop = true;
+  try {
+    while (camsVisible()) {
+      for (const d of [...$("camList").children]) {
+        if (!camsVisible()) break;
+        if (d.mode !== "snap") continue;
+        const img = d.querySelector(".snap"), msg = d.querySelector(".pmsg");
+        if (!savedCam(d)) { img.classList.add("hidden"); msg.textContent = "Збережіть камеру, щоб побачити картинку"; continue; }
+        try {
+          const r = await fetch(`/api/cameras/${encodeURIComponent(d.collect().name)}/snapshot`, { credentials: "same-origin" });
+          if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+          const url = URL.createObjectURL(await r.blob());
+          if (img.src.startsWith("blob:")) URL.revokeObjectURL(img.src);
+          img.src = url; img.classList.remove("hidden"); msg.textContent = "";
+        } catch (e) { img.classList.add("hidden"); msg.textContent = e.message; }
+      }
+      await new Promise((r) => setTimeout(r, 700));
+    }
+  } finally { snapLoop = false; }
+}
+async function camStatus() {
+  if (!camsVisible()) return;
+  let st; try { st = await api("GET", "/api/cameras/status"); } catch { return; }
+  [...$("camList").children].forEach((d) => {
+    const x = savedCam(d) ? st[d.collect().name] : null;
+    const inf = d.querySelector(".vinfo"), w = d.querySelector(".vwarn");
+    if (!x) { inf.textContent = ""; w.textContent = ""; return; }
+    if (!x.available) { inf.innerHTML = `<span class="bad">✗ потоку немає</span>`; w.textContent = x.error || "Камера не віддає відео: перевірте живлення, мережу, RTSP URL і пароль."; return; }
+    inf.innerHTML = `<span class="ok">✓ потік є</span> · ${esc(x.codec || "?")}${x.width ? ` ${x.width}×${x.height}` : ""} · глядачів: ${x.readers ?? 0}`;
+    w.textContent = x.codec === "H265"
+      ? "Камера віддає H.265. «Кадри» і QGroundControl/VLC його показують, а «Живе відео» в браузері зазвичай ні. Для живого відео в браузері перемкніть камеру на H.264 (її веб-інтерфейс → Відео → Кодування) або візьміть другий потік."
+      : "";
+  });
+}
+setInterval(camStatus, 3000);
+document.querySelector('#tabs [data-tab="cameras"]').addEventListener("click", () => { camStatus(); runSnapshots(); });
+document.addEventListener("visibilitychange", () => { if (camsVisible()) runSnapshots(); });
 
 // ---------- Мережа: LAN-аліаси ----------
 const kindTxt = { ethernet: "Ethernet", wifi: "Wi-Fi", lte: "LTE-модем", "usb-net": "USB-мережа (модем/телефон)", tailscale: "Tailscale" };
