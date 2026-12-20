@@ -1,4 +1,4 @@
-"""Генерація конфігураційних файлів для mavlink-router, MediaMTX і WireGuard."""
+"""Генерація конфігураційних файлів для mavlink-router і MediaMTX."""
 import json
 
 from .models import Camera, Settings
@@ -13,12 +13,13 @@ def mavlink_router_conf(s: Settings) -> str:
         "ReportStats=false",
         "MavlinkDialect=auto",
         "",
-        "[UartEndpoint fc]",
-        f"Device={m.serial_device}",
-        f"Baud={m.baud}",
-        f"FlowControl={'true' if m.flow_control else 'false'}",
-        "",
     ]
+    for fc in m.flight_controllers:
+        if not fc.enabled:
+            continue
+        out += [f"# {fc.label}" if fc.label else f"# політник {fc.name}",
+                f"[UartEndpoint {fc.name}]", f"Device={fc.device}", f"Baud={fc.baud}",
+                f"FlowControl={'true' if fc.flow_control else 'false'}", ""]
     for ep in m.gcs_endpoints:
         out += [f"[UdpEndpoint {ep.name}]"]
         if ep.mode == "server":
@@ -77,18 +78,4 @@ def mediamtx_conf(s: Settings) -> str:
         out += _camera_path(c)
     if not cams:
         out += ["  all_others:"]
-    return "\n".join(out) + "\n"
-
-
-def wireguard_conf(s: Settings) -> str:
-    v = s.vpn
-    out = ["# Згенеровано pi-bridge.", "[Interface]",
-           f"PrivateKey = {s.vpn_private_key}", f"Address = {v.address}", f"MTU = {v.mtu}"]
-    if v.listen_port:
-        out.append(f"ListenPort = {v.listen_port}")
-    out += ["", "[Peer]", f"PublicKey = {v.peer_public_key}", f"AllowedIPs = {v.allowed_ips}"]
-    if v.peer_endpoint:
-        out.append(f"Endpoint = {v.peer_endpoint}")
-    if v.keepalive:
-        out.append(f"PersistentKeepalive = {v.keepalive}")
     return "\n".join(out) + "\n"

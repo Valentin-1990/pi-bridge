@@ -9,7 +9,7 @@ ARCH="$(uname -m)"; [ "$ARCH" = "aarch64" ] && MTX_ARCH=arm64 || MTX_ARCH=armv7
 echo "== Пакети"
 apt-get update
 apt-get install -y python3-venv python3-dev git meson ninja-build pkg-config gcc g++ \
-                   wireguard-tools ffmpeg curl jq
+                   ffmpeg curl jq
 
 echo "== mavlink-router"
 if ! command -v mavlink-routerd >/dev/null; then
@@ -27,18 +27,29 @@ if ! command -v mediamtx >/dev/null; then
 fi
 install -m 644 "$SRC/deploy/mediamtx.service" /etc/systemd/system/mediamtx.service
 
+echo "== Tailscale"
+if ! command -v tailscale >/dev/null; then
+  curl -fsSL https://tailscale.com/install.sh | sh
+fi
+systemctl enable --now tailscaled
+
 echo "== UART до політного контролера (вимикаємо консоль на serial, вмикаємо порт)"
 if command -v raspi-config >/dev/null; then
   raspi-config nonint do_serial_cons 1 || true
   raspi-config nonint do_serial_hw 0 || true
 fi
 CFG=/boot/firmware/config.txt; [ -f "$CFG" ] || CFG=/boot/config.txt
+# Додаткові UART для другого/третього політника (Pi 4): розкоментуйте потрібні в $CFG
+#   dtoverlay=uart2  -> /dev/ttyAMA1  (GPIO0/1)
+#   dtoverlay=uart3  -> /dev/ttyAMA2  (GPIO4/5)
+#   dtoverlay=uart4  -> /dev/ttyAMA3  (GPIO8/9)
+#   dtoverlay=uart5  -> /dev/ttyAMA4  (GPIO12/13)
 # Bluetooth займає повноцінний UART (PL011); переносимо його, щоб /dev/serial0 був стабільним на 921600
 grep -q '^dtoverlay=disable-bt' "$CFG" || echo 'dtoverlay=disable-bt' >> "$CFG"
 systemctl disable --now hciuart 2>/dev/null || true
 
 echo "== pi-bridge"
-mkdir -p /opt/pi-bridge /etc/pi-bridge /etc/mavlink-router /etc/mediamtx /etc/wireguard
+mkdir -p /opt/pi-bridge /etc/pi-bridge /etc/mavlink-router /etc/mediamtx
 cp -r "$SRC/app" "$SRC/static" "$SRC/requirements.txt" /opt/pi-bridge/
 python3 -m venv /opt/pi-bridge/venv
 /opt/pi-bridge/venv/bin/pip install -q -r /opt/pi-bridge/requirements.txt
@@ -64,4 +75,5 @@ systemctl enable --now mavlink-router mediamtx pi-bridge
 IP=$(hostname -I | awk '{print $1}')
 echo
 echo "Готово. Веб-інтерфейс: http://${IP}:8080"
+echo "Далі: вкладка Tailscale — вхід у мережу; вкладка MAVLink — «Шукати політники»."
 echo "Перезавантажте Pi, щоб застосувати налаштування UART: sudo reboot"

@@ -37,3 +37,4 @@ label.chk{flex-direction:row;align-items:center;gap:8px;color:var(--text)} label
 .preview iframe{width:100%;height:100%;border:0}
 code{background:#0b0f13;padding:1px 5px;border-radius:4px}
 .cam .form{grid-template-columns:1fr 1fr;align-content:start} .cam .form label:has([data-k=url]){grid-column:1/-1}
+.small{font-size:12px} td .muted.small{word-break:break-all} .tbl input[type=checkbox]{width:auto}

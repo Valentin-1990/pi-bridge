@@ -37,31 +37,50 @@ document.querySelectorAll("#tabs button").forEach((b) => b.onclick = () => {
 // ---------- стан ----------
 const dl = (el, rows) => el.innerHTML = rows.map(([k, v, cls]) => `<dt>${esc(k)}</dt><dd class="${cls || ""}">${esc(v ?? "—")}</dd>`).join("");
 const fix = ["нема", "нема", "2D", "3D", "DGPS", "RTK float", "RTK fixed", "static", "PPP"];
-const dur = (s) => s == null ? "—" : s < 120 ? `${s} с` : s < 7200 ? `${Math.round(s / 60)} хв` : `${Math.round(s / 3600)} год`;
-const bytes = (b) => b > 1e9 ? (b / 1e9).toFixed(2) + " ГБ" : b > 1e6 ? (b / 1e6).toFixed(1) + " МБ" : Math.round(b / 1e3) + " КБ";
+const dur = (s) => s == null ? "—" : s < 120 ? `${s} с` : s < 7200 ? `${Math.round(s / 60)} хв` : s < 172800 ? `${Math.round(s / 3600)} год` : `${Math.round(s / 86400)} дн`;
+const bytes = (b) => b > 1e9 ? (b / 1e9).toFixed(2) + " ГБ" : b > 1e6 ? (b / 1e6).toFixed(1) + " МБ" : Math.round((b || 0) / 1e3) + " КБ";
+const pathTxt = (p) => p.path === "direct" ? ["пряме", "ok"] : p.path === "derp" ? [`через DERP (${p.relay})`, "warn"] : p.path === "peer-relay" ? ["через peer relay", "warn"] : ["неактивне", ""];
+
+function vehicleCard(title, v, fc) {
+  const rows = [];
+  if (fc) rows.push(["Порт", fc.present ? fc.device.replace("/dev/serial/by-id/", "") : "ПРИСТРІЙ ВІДСУТНІЙ", fc.present ? "" : "bad"]);
+  if (!v) rows.push(["Зв'язок", fc && !fc.enabled ? "вимкнено" : "немає даних", "bad"]);
+  else rows.push(
+    ["Зв'язок", v.connected ? "є" : `втрачено ${v.heartbeat_age_s} с тому`, v.connected ? "ok" : "bad"],
+    ["SYSID / тип", `${v.sysid} · ${v.vehicle_type} / ${v.autopilot}`],
+    ["Режим", v.mode], ["Озброєно (armed)", v.armed ? "ТАК" : "ні", v.armed ? "warn" : ""],
+    ["Батарея", v.battery_v != null ? `${v.battery_v} В${v.battery_pct != null ? ` · ${v.battery_pct}%` : ""}` : null],
+    ["GPS", v.gps_fix != null ? `${fix[v.gps_fix] || v.gps_fix} · ${v.gps_sats} суп.` : null, v.gps_fix >= 3 ? "ok" : "warn"],
+    ["Висота відн.", v.alt_rel_m != null ? `${v.alt_rel_m} м` : null],
+    ["Шв. / курс", v.groundspeed != null ? `${v.groundspeed} м/с · ${v.heading}°` : null]);
+  const msgs = (v?.messages || []).slice(-6).reverse().map((m) => `${new Date(m.t * 1000).toLocaleTimeString()}  ${m.text}`).join("\n");
+  const d = document.createElement("div"); d.className = "card";
+  d.innerHTML = `<h3>${esc(title)}</h3><dl></dl>${msgs ? `<pre class="log small">${esc(msgs)}</pre>` : ""}`;
+  dl(d.querySelector("dl"), rows);
+  return d;
+}
 
 async function refresh() {
   let st; try { st = await api("GET", "/api/status"); } catch { return; }
   $("dry").classList.toggle("hidden", !st.dry_run);
   $("pwWarn").classList.toggle("hidden", !st.default_password);
-  const v = st.vehicle;
-  dl($("stVehicle"), [
-    ["Зв'язок", v.connected ? "є" : (v.heartbeat_age_s == null ? "немає даних" : `втрачено ${v.heartbeat_age_s} с тому`), v.connected ? "ok" : "bad"],
-    ["Тип / автопілот", v.vehicle_type ? `${v.vehicle_type} / ${v.autopilot}` : null],
-    ["Режим", v.mode], ["Озброєно (armed)", v.armed == null ? null : v.armed ? "ТАК" : "ні", v.armed ? "warn" : ""],
-    ["Батарея", v.battery_v != null ? `${v.battery_v} В${v.battery_pct != null ? ` · ${v.battery_pct}%` : ""}` : null],
-    ["GPS", v.gps_fix != null ? `${fix[v.gps_fix] || v.gps_fix} · ${v.gps_sats} суп.` : null, v.gps_fix >= 3 ? "ok" : "warn"],
-    ["Висота відн.", v.alt_rel_m != null ? `${v.alt_rel_m} м` : null],
-    ["Шв. / курс", v.groundspeed != null ? `${v.groundspeed} м/с · ${v.heading}°` : null],
-  ]);
-  const n = st.vpn;
-  const hsOk = n.handshake_age_s != null && n.handshake_age_s < 180;
-  dl($("stVpn"), [
-    ["VPN", n.enabled ? (n.up ? "піднято" : "не піднято") : "вимкнено", n.up ? "ok" : n.enabled ? "bad" : ""],
-    ["Останній handshake", n.handshake_age_s != null ? dur(n.handshake_age_s) + " тому" : "—", hsOk ? "ok" : n.enabled ? "warn" : ""],
-    ["Отримано / надіслано", n.up ? `${bytes(n.rx)} / ${bytes(n.tx)}` : null],
-    ["Сервер", n.endpoint],
-  ]);
+  // апарати: зіставляємо налаштовані політники з телеметрією за SYSID
+  const box = $("stVehicles"); box.innerHTML = "";
+  const used = new Set();
+  st.flight_controllers.forEach((fc) => {
+    const v = st.vehicles.find((x) => fc.sysid != null && x.sysid === fc.sysid) || (st.flight_controllers.length === 1 ? st.vehicles[0] : null);
+    if (v) used.add(v.sysid);
+    box.appendChild(vehicleCard(`Політник ${fc.name}${fc.label ? " · " + fc.label : ""}`, v, fc));
+  });
+  st.vehicles.filter((v) => !used.has(v.sysid)).forEach((v) => box.appendChild(vehicleCard(`Апарат SYSID ${v.sysid}`, v)));
+  if (!box.children.length) box.appendChild(vehicleCard("Політний контролер", null));
+
+  const t = st.tailscale;
+  const tsOk = t.state === "Running";
+  const rows = [["Стан", { Running: "підключено", NeedsLogin: "потрібен вхід", Stopped: "зупинено", NotInstalled: "не встановлено" }[t.state] || t.state, tsOk ? "ok" : "bad"]];
+  if (tsOk) rows.push(["IP Pi", (t.ips || []).find((x) => x.includes(".")), ""], ["Ім'я", t.dns || t.hostname], ["Пристроїв онлайн", t.peers_online]);
+  (t.gcs_paths || []).forEach((p) => { const [txt, cls] = pathTxt(p); rows.push([`↔ ${p.hostname}`, txt, cls]); });
+  dl($("stVpn"), rows);
   const s = st.system;
   dl($("stSys"), [
     ["Температура CPU", s.cpu_temp_c != null ? `${s.cpu_temp_c} °C` : null, s.cpu_temp_c > 75 ? "bad" : s.cpu_temp_c > 65 ? "warn" : ""],
@@ -70,27 +89,100 @@ async function refresh() {
     ["Живлення", s.undervoltage_now ? "НЕДОНАПРУГА" : s.undervoltage_seen ? "була недонапруга" : (s.undervoltage_now === false ? "норма" : null), s.undervoltage_now ? "bad" : s.undervoltage_seen ? "warn" : "ok"],
   ]);
   dl($("stSvc"), Object.entries(st.services).map(([k, x]) => [k, x, x === "active" ? "ok" : x === "dry-run" ? "warn" : "bad"]));
-  const msgs = (v.messages || []).slice().reverse();
-  $("stMsgs").textContent = msgs.length ? msgs.map((m) => `${new Date(m.t * 1000).toLocaleTimeString()}  ${m.text}`).join("\n") : "—";
+  if (!$("tab-vpn").classList.contains("hidden")) loadTailscale();
 }
 
-// ---------- MAVLink ----------
-function epRow(ep = { name: "gcs" + ($("mvEps").children.length + 1), mode: "normal", address: "10.8.0.1", port: 14550 }) {
+// ---------- MAVLink: політники ----------
+const BAUDS = [57600, 115200, 230400, 460800, 500000, 921600, 1500000, 2000000];
+function fcRow(fc) {
+  fc = Object.assign({ name: nextName("fc", ".fn"), enabled: true, device: "/dev/serial0", baud: 921600, flow_control: false, sysid: null, label: "" }, fc);
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td><input class="fn" value="${esc(fc.name)}" style="width:90px"></td>
+    <td><input class="fd" value="${esc(fc.device)}"></td>
+    <td><select class="fb">${BAUDS.map((b) => `<option>${b}</option>`).join("")}</select></td>
+    <td><input type="checkbox" class="ff" ${fc.flow_control ? "checked" : ""}></td>
+    <td><input type="checkbox" class="fe" ${fc.enabled ? "checked" : ""}></td>
+    <td class="muted small">${esc(fc.label || "—")}${fc.sysid ? ` · SYSID ${fc.sysid}` : ""}</td>
+    <td><button class="ghost del">✕</button></td>`;
+  tr.querySelector(".fb").value = fc.baud;
+  tr.dataset.sysid = fc.sysid ?? ""; tr.dataset.label = fc.label;
+  tr.querySelector(".del").onclick = () => { tr.remove(); fcCheck(); };
+  $("fcRows").appendChild(tr); fcCheck();
+}
+function nextName(prefix, sel) {
+  const used = new Set([...document.querySelectorAll(sel)].map((i) => i.value));
+  let i = 1; while (used.has(prefix + i)) i++; return prefix + i;
+}
+function fcCollect() {
+  return [...$("fcRows").children].map((tr) => ({
+    name: tr.querySelector(".fn").value, device: tr.querySelector(".fd").value, baud: +tr.querySelector(".fb").value,
+    flow_control: tr.querySelector(".ff").checked, enabled: tr.querySelector(".fe").checked,
+    sysid: tr.dataset.sysid ? +tr.dataset.sysid : null, label: tr.dataset.label || "" }));
+}
+function fcCheck() {
+  const fcs = fcCollect();
+  $("fcEmpty").classList.toggle("hidden", fcs.length > 0);
+  const ids = fcs.filter((f) => f.enabled && f.sysid).map((f) => f.sysid);
+  const dup = [...new Set(ids.filter((x, i) => ids.indexOf(x) !== i))];
+  $("fcDup").classList.toggle("hidden", !dup.length);
+  $("fcDup").textContent = dup.length ? `⚠ Кілька політників мають однаковий SYSID (${dup.join(", ")}). НС не зможе їх розрізнити. Змініть SYSID_THISMAV (ArduPilot) або MAV_SYS_ID (PX4) на одному з них.` : "";
+}
+$("fcAdd").onclick = () => fcRow({});
+
+// ---------- автопошук ----------
+const scanStatus = { found: ["знайдено", "ok"], silent: ["тиша", "muted"], noise: ["не MAVLink", "warn"], error: ["помилка", "bad"], busy: ["зайнятий", "warn"] };
+function renderScan(r) {
+  $("scanBtn").disabled = r.running;
+  $("scanState").textContent = r.running ? `Пошук… перевірено ${r.results.length} з ${(r.ports || []).length} портів` :
+    r.finished ? `Готово: знайдено ${r.results.filter((x) => x.status === "found").length} політник(ів)` : "";
+  if (!r.results.length) { $("scanRes").innerHTML = ""; return; }
+  const have = new Set(fcCollect().map((f) => f.device));
+  const rows = r.results.slice().sort((a, b) => (a.status !== "found") - (b.status !== "found")).map((x, i) => {
+    const [st, cls] = scanStatus[x.status] || [x.status, ""];
+    const what = x.status === "found"
+      ? `<b>${esc(x.autopilot)} ${esc(x.vehicle_type)}</b>${x.firmware ? " " + esc(x.firmware) : ""} · SYSID ${x.sysid} · ${x.kind === "usb" ? "USB" : x.baud + " бод"}${x.mavlink2 ? "" : " · MAVLink 1"}`
+      : esc(x.detail || "");
+    const btn = x.status === "found" ? (have.has(x.device) ? `<span class="muted">додано</span>` : `<button class="ghost" data-i="${i}">Додати</button>`) : "";
+    return `<tr><td>${esc(x.title || x.device.replace("/dev/serial/by-id/", ""))}<div class="muted small">${esc(x.device)}${x.real !== x.device ? " → " + esc(x.real) : ""}</div></td>
+      <td class="${cls}">${st}</td><td>${what}</td><td>${btn}</td></tr>`;
+  });
+  $("scanRes").innerHTML = `<table class="tbl" style="margin-top:12px"><thead><tr><th>Порт</th><th>Результат</th><th>Що знайдено</th><th></th></tr></thead><tbody>${rows.join("")}</tbody></table>
+    ${r.duplicate_sysids?.length ? `<p class="warnTxt">⚠ Однаковий SYSID у кількох політників: ${r.duplicate_sysids.join(", ")}. Перед польотом змініть його на одному з них.</p>` : ""}`;
+  const sorted = r.results.slice().sort((a, b) => (a.status !== "found") - (b.status !== "found"));
+  $("scanRes").querySelectorAll("button[data-i]").forEach((b) => b.onclick = () => {
+    const x = sorted[+b.dataset.i];
+    fcRow({ device: x.device, baud: x.kind === "usb" ? 115200 : x.baud, sysid: x.sysid,
+            label: `${x.autopilot} ${x.vehicle_type}${x.firmware ? " " + x.firmware : ""}${x.title ? " · " + x.title : ""}`.slice(0, 120) });
+    renderScan(r);
+    $("mvOut").classList.remove("hidden"); $("mvOut").className = "log small warn"; $("mvOut").textContent = "Політник додано. Натисніть «Зберегти», щоб застосувати.";
+  });
+}
+$("scanBtn").onclick = async () => {
+  try { await api("POST", "/api/mavlink/scan"); } catch (e) { $("scanState").textContent = e.message; return; }
+  const poll = async () => { const r = await api("GET", "/api/mavlink/scan"); renderScan(r); if (r.running) setTimeout(poll, 700); };
+  poll();
+};
+
+// ---------- MAVLink: наземні станції ----------
+function epRow(ep = { name: nextName("gcs", "#mvEps .n"), mode: "server", address: "0.0.0.0", port: 14550 }) {
   const tr = document.createElement("tr");
   tr.innerHTML = `<td><input class="n" value="${esc(ep.name)}"></td>
-    <td><select class="m"><option value="normal">Normal</option><option value="server">Server</option></select></td>
-    <td><input class="a" value="${esc(ep.address)}"></td><td><input class="p" type="number" value="${ep.port}"></td>
+    <td><select class="m"><option value="server">Server</option><option value="normal">Normal</option></select></td>
+    <td><input class="a" list="tsPeers" value="${esc(ep.address)}"></td><td><input class="p" type="number" value="${ep.port}"></td>
     <td><button class="ghost del">✕</button></td>`;
-  tr.querySelector(".m").value = ep.mode;
+  const m = tr.querySelector(".m"), a = tr.querySelector(".a");
+  m.value = ep.mode;
+  const sync = () => { a.disabled = m.value === "server"; if (m.value === "server") a.value = "0.0.0.0"; else if (a.value === "0.0.0.0") a.value = ""; };
+  m.onchange = sync; sync();
   tr.querySelector(".del").onclick = () => tr.remove();
   $("mvEps").appendChild(tr);
 }
 $("mvAdd").onclick = () => epRow();
 $("mvSave").onclick = () => save("mvOut", "/api/config/mavlink", {
-  serial_device: $("mvDev").value, baud: +$("mvBaud").value, flow_control: $("mvFlow").checked, tcp_server_port: +$("mvTcp").value,
+  flight_controllers: fcCollect(), tcp_server_port: +$("mvTcp").value,
   gcs_endpoints: [...$("mvEps").children].map((tr) => ({
     name: tr.querySelector(".n").value, mode: tr.querySelector(".m").value,
-    address: tr.querySelector(".a").value, port: +tr.querySelector(".p").value })),
+    address: tr.querySelector(".a").value || "0.0.0.0", port: +tr.querySelector(".p").value })),
 });
 
 // ---------- Камери ----------
@@ -130,17 +222,49 @@ function camCard(c = { name: "cam" + ($("camList").children.length + 1), enabled
 $("camAdd").onclick = () => camCard();
 $("camSave").onclick = () => save("camOut", "/api/config/cameras", { cameras: [...$("camList").children].map((d) => d.collect()) });
 
-// ---------- VPN ----------
-$("vpGen").onclick = async () => {
-  if ($("vpPub").value && !confirm("Новий ключ потрібно буде заново прописати на сервері. Продовжити?")) return;
-  const r = await api("POST", "/api/vpn/genkey"); $("vpPub").value = r.public_key;
+// ---------- Tailscale ----------
+let tsBusy = false;
+async function loadTailscale() {
+  if (tsBusy) return; tsBusy = true;
+  try {
+    const t = await api("GET", "/api/tailscale");
+    const ok = t.state === "Running";
+    dl($("tsInfo"), t.installed === false ? [["Стан", "tailscale не встановлено (запустіть install.sh)", "bad"]] : [
+      ["Стан", ok ? "підключено" : t.state === "NeedsLogin" ? "потрібен вхід" : t.state, ok ? "ok" : "bad"],
+      ["IP Pi", (t.ips || []).join(", ")], ["Ім'я", t.dns || t.hostname], ["Версія", t.version]]);
+    $("tsHealth").textContent = (t.health || []).join("\n");
+    $("tsLoginBox").classList.toggle("hidden", ok || t.installed === false);
+    if (t.auth_url) $("tsAuthUrl").innerHTML = `Відкрийте посилання і підтвердіть вхід: <a href="${esc(t.auth_url)}" target="_blank" rel="noopener">${esc(t.auth_url)}</a>`;
+    $("tsPeersTbl").innerHTML = (t.peers || []).map((p) => {
+      const [txt, cls] = pathTxt(p);
+      return `<tr><td>${esc(p.hostname)} <span class="muted small">${esc(p.os)}</span></td><td>${esc(p.ip)}</td>
+        <td class="${p.online ? "ok" : "muted"}">${p.online ? "онлайн" : "офлайн" + (p.last_seen_s != null ? ", " + dur(p.last_seen_s) + " тому" : "")}</td>
+        <td class="${cls}">${p.online ? txt : "—"}${p.path === "direct" ? `<div class="muted small">${esc(p.cur_addr)}</div>` : ""}</td>
+        <td>${p.rx || p.tx ? bytes(p.rx) + " / " + bytes(p.tx) : "—"}</td>
+        <td>${p.online && p.ip ? `<button class="ghost" data-ping="${esc(p.ip)}">Ping</button>` : ""}</td></tr>`;
+    }).join("") || `<tr><td colspan="6" class="muted">немає пристроїв</td></tr>`;
+    $("tsPeersTbl").querySelectorAll("[data-ping]").forEach((b) => b.onclick = async () => {
+      $("tsPingOut").classList.remove("hidden"); $("tsPingOut").textContent = "ping " + b.dataset.ping + "…";
+      const r = await api("POST", `/api/tailscale/ping/${b.dataset.ping}`); $("tsPingOut").textContent = r.output;
+    });
+    $("tsPeers").innerHTML = (t.peers || []).filter((p) => p.ip).map((p) => `<option value="${esc(p.ip)}">${esc(p.hostname)}</option>`).join("");
+  } catch {} finally { tsBusy = false; }
+}
+document.querySelector('#tabs [data-tab="vpn"]').addEventListener("click", loadTailscale);
+$("tsLogin").onclick = async () => {
+  $("tsAuthUrl").textContent = "Зачекайте…";
+  try {
+    const r = await api("POST", "/api/tailscale/login", { auth_key: $("tsKey").value.trim() });
+    $("tsKey").value = "";
+    if (r.output.startsWith("https://")) $("tsAuthUrl").innerHTML = `Відкрийте посилання і підтвердіть вхід: <a href="${esc(r.output)}" target="_blank" rel="noopener">${esc(r.output)}</a>`;
+    else $("tsAuthUrl").textContent = r.output;
+    loadTailscale();
+  } catch (e) { $("tsAuthUrl").textContent = e.message; }
 };
-$("vpSave").onclick = () => {
-  if (!confirm("Застосувати налаштування VPN? Якщо ви підключені через VPN, зв'язок може обірватися.")) return;
-  save("vpOut", "/api/config/vpn", {
-    enabled: $("vpEn").checked, address: $("vpAddr").value, peer_public_key: $("vpPeerPub").value.trim(),
-    peer_endpoint: $("vpEndpoint").value.trim(), allowed_ips: $("vpAllowed").value, keepalive: +$("vpKa").value,
-    mtu: +$("vpMtu").value, listen_port: +$("vpPort").value });
+$("tsSave").onclick = () => save("tsOut", "/api/config/tailscale", { hostname: $("tsHost").value.trim(), ssh: $("tsSsh").checked, accept_dns: $("tsDns").checked });
+$("tsLogout").onclick = async () => {
+  if (!confirm("Вийти з Tailscale? Якщо ви зайшли через Tailscale, зв'язок із Pi зникне, і повернути його можна буде лише з локальної мережі.")) return;
+  const r = await api("POST", "/api/tailscale/logout"); $("tsOut").classList.remove("hidden"); $("tsOut").textContent = r.output || "Готово"; loadTailscale();
 };
 
 // ---------- Система ----------
@@ -162,12 +286,13 @@ async function save(outId, url, body) {
 async function loadConfig() {
   cfg = await api("GET", "/api/config");
   const m = cfg.mavlink;
-  $("mvDev").value = m.serial_device; $("mvBaud").value = m.baud; $("mvFlow").checked = m.flow_control; $("mvTcp").value = m.tcp_server_port;
+  $("mvTcp").value = m.tcp_server_port;
+  $("fcRows").innerHTML = ""; m.flight_controllers.forEach(fcRow); fcCheck();
   $("mvEps").innerHTML = ""; m.gcs_endpoints.forEach(epRow);
   $("camList").innerHTML = ""; cfg.cameras.cameras.forEach(camCard);
-  const v = cfg.vpn;
-  $("vpEn").checked = v.enabled; $("vpAddr").value = v.address; $("vpPub").value = v.public_key; $("vpPeerPub").value = v.peer_public_key;
-  $("vpEndpoint").value = v.peer_endpoint; $("vpAllowed").value = v.allowed_ips; $("vpKa").value = v.keepalive; $("vpMtu").value = v.mtu; $("vpPort").value = v.listen_port;
+  const t = cfg.tailscale;
+  $("tsHost").value = t.hostname; $("tsSsh").checked = t.ssh; $("tsDns").checked = t.accept_dns;
+  loadTailscale();
 }
 
 async function start() {

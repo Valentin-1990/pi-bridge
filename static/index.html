@@ -24,7 +24,7 @@
     <button data-tab="status" class="active">Стан</button>
     <button data-tab="mavlink">MAVLink</button>
     <button data-tab="cameras">Камери</button>
-    <button data-tab="vpn">VPN</button>
+    <button data-tab="vpn">Tailscale</button>
     <button data-tab="system">Система</button>
   </nav>
   <button id="logout" class="ghost">Вийти</button>
@@ -33,35 +33,44 @@
 <main>
   <!-- СТАН -->
   <section id="tab-status">
+    <div id="stVehicles" class="grid"></div>
     <div class="grid">
-      <div class="card"><h3>Політний контролер</h3><dl id="stVehicle"></dl></div>
-      <div class="card"><h3>Зв'язок (VPN)</h3><dl id="stVpn"></dl></div>
+      <div class="card"><h3>Tailscale</h3><dl id="stVpn"></dl></div>
       <div class="card"><h3>Raspberry Pi</h3><dl id="stSys"></dl></div>
       <div class="card"><h3>Служби</h3><dl id="stSvc"></dl></div>
     </div>
-    <div class="card"><h3>Повідомлення автопілота</h3><pre id="stMsgs" class="log small"></pre></div>
   </section>
 
   <!-- MAVLINK -->
   <section id="tab-mavlink" class="hidden">
     <div class="card">
-      <h3>Підключення до політного контролера</h3>
-      <div class="form">
-        <label>Послідовний порт<input id="mvDev"></label>
-        <label>Швидкість, бод<select id="mvBaud">
-          <option>57600</option><option>115200</option><option>230400</option><option>460800</option>
-          <option>500000</option><option>921600</option><option>1500000</option></select></label>
-        <label class="chk"><input type="checkbox" id="mvFlow"> Апаратний контроль потоку (RTS/CTS)</label>
-        <label>TCP-сервер, порт (0 = вимкнено)<input id="mvTcp" type="number"></label>
-      </div>
+      <h3>Політні контролери</h3>
+      <table class="tbl"><thead><tr><th>Назва</th><th>Порт</th><th>Швидкість</th><th title="RTS/CTS">RTS/CTS</th><th>Увімк.</th><th>Що це</th><th></th></tr></thead>
+        <tbody id="fcRows"></tbody></table>
+      <p id="fcEmpty" class="muted">Політників не додано. Натисніть «Шукати політники» нижче або додайте вручну.</p>
+      <div id="fcDup" class="warnTxt hidden"></div>
+      <button class="ghost" id="fcAdd">+ Додати вручну</button>
+    </div>
+    <div class="card">
+      <h3>Автопошук</h3>
+      <p class="muted">Перевіряє всі USB-порти і UART Raspberry Pi на всіх типових швидкостях і шукає MAVLink HEARTBEAT.
+        Займає 5–15 с. Поки йде пошук, <b>mavlink-router буде зупинено</b>, тож зв'язок із НС на цей час зникне.</p>
+      <button id="scanBtn">Шукати політники</button> <span id="scanState" class="muted"></span>
+      <div id="scanRes"></div>
     </div>
     <div class="card">
       <h3>Наземні станції (UDP)</h3>
-      <p class="muted">Normal: Pi сам надсилає пакети на адресу НС (адреса НС у VPN, напр. 10.8.0.1).
-        Server: Pi слухає порт, НС підключається сама.</p>
+      <p class="muted"><b>Server</b> (рекомендовано з Tailscale): Pi слухає порт, а НС підключається до Tailscale-IP Pi.
+        Підходить будь-якій НС, і її адресу знати не потрібно.<br>
+        <b>Normal</b>: Pi сам надсилає пакети на Tailscale-IP конкретної НС (її можна вибрати зі списку пристроїв).</p>
+      <datalist id="tsPeers"></datalist>
       <table class="tbl"><thead><tr><th>Назва</th><th>Режим</th><th>Адреса</th><th>Порт</th><th></th></tr></thead>
         <tbody id="mvEps"></tbody></table>
       <button class="ghost" id="mvAdd">+ Додати</button>
+    </div>
+    <div class="card">
+      <h3>Інше</h3>
+      <div class="form"><label>TCP-сервер, порт (0 = вимкнено)<input id="mvTcp" type="number"></label></div>
     </div>
     <button id="mvSave">Зберегти і перезапустити mavlink-router</button>
     <pre id="mvOut" class="log small hidden"></pre>
@@ -84,25 +93,38 @@
   <!-- VPN -->
   <section id="tab-vpn" class="hidden">
     <div class="card">
-      <h3>WireGuard</h3>
-      <div class="form">
-        <label class="chk"><input type="checkbox" id="vpEn"> Увімкнути VPN</label>
-        <label>Адреса Pi у VPN<input id="vpAddr" placeholder="10.8.0.2/24"></label>
-        <label>Публічний ключ Pi (вставте на сервер/НС)
-          <div class="row"><input id="vpPub" readonly><button class="ghost" id="vpGen">Згенерувати ключ</button></div></label>
-        <label>Публічний ключ сервера / НС<input id="vpPeerPub"></label>
-        <label>Endpoint сервера (host:port)<input id="vpEndpoint" placeholder="vpn.example.com:51820"></label>
-        <label>Allowed IPs<input id="vpAllowed"></label>
-        <label>PersistentKeepalive, с<input id="vpKa" type="number"></label>
-        <label>MTU<input id="vpMtu" type="number"></label>
-        <label>Порт прослуховування (0 = довільний)<input id="vpPort" type="number"></label>
+      <h3>Стан Tailscale</h3>
+      <dl id="tsInfo"></dl>
+      <div id="tsHealth" class="warnTxt"></div>
+      <div id="tsLoginBox" class="hidden">
+        <p>Pi не підключено до вашої мережі Tailscale. Можна увійти одним із двох способів:</p>
+        <div class="form">
+          <label>Auth key (з панелі Tailscale → Settings → Keys)<input id="tsKey" placeholder="tskey-auth-…"></label>
+        </div>
+        <div class="row" style="margin-top:8px"><button id="tsLogin">Увійти</button>
+          <span class="muted">Поле порожнє — буде посилання для входу через браузер.</span></div>
+        <p id="tsAuthUrl"></p>
       </div>
-      <p class="muted">Pi за мобільним модемом (LTE, NAT) — тож підключається він сам до сервера з білою IP.
-        Keepalive 25 с тримає NAT відкритим.</p>
-      <p class="warnTxt">Увага: якщо ви зараз зайшли через VPN, помилка в налаштуваннях обірве зв'язок.</p>
     </div>
-    <button id="vpSave">Зберегти і застосувати</button>
-    <pre id="vpOut" class="log small hidden"></pre>
+    <div class="card">
+      <h3>Пристрої в мережі</h3>
+      <p class="muted">«Пряме» з'єднання — найменша затримка. «Через DERP» — трафік іде через ретранслятор Tailscale:
+        затримка більша, а відео може гальмувати. Зазвичай так буває через жорсткий NAT у мобільного оператора.</p>
+      <table class="tbl"><thead><tr><th>Пристрій</th><th>IP</th><th>Стан</th><th>З'єднання</th><th>Отр. / Над.</th><th></th></tr></thead>
+        <tbody id="tsPeersTbl"></tbody></table>
+      <pre id="tsPingOut" class="log small hidden"></pre>
+    </div>
+    <div class="card">
+      <h3>Налаштування вузла</h3>
+      <div class="form">
+        <label>Ім'я Pi в мережі (hostname)<input id="tsHost" placeholder="drone-pi"></label>
+        <label class="chk"><input type="checkbox" id="tsSsh"> Tailscale SSH (консоль Pi без відкритого порту 22)</label>
+        <label class="chk"><input type="checkbox" id="tsDns"> Використовувати DNS Tailscale (MagicDNS)</label>
+      </div>
+      <div class="row" style="margin-top:10px"><button id="tsSave">Зберегти</button>
+        <button class="danger" id="tsLogout">Вийти з Tailscale</button></div>
+      <pre id="tsOut" class="log small hidden"></pre>
+    </div>
   </section>
 
   <!-- СИСТЕМА -->
@@ -110,7 +132,7 @@
     <div class="card">
       <h3>Журнали служб</h3>
       <div class="row">
-        <select id="lgSvc"><option value="mavlink-router">mavlink-router</option><option value="mediamtx">mediamtx</option><option value="vpn">VPN</option></select>
+        <select id="lgSvc"><option value="mavlink-router">mavlink-router</option><option value="mediamtx">mediamtx</option><option value="tailscale">tailscaled</option></select>
         <button class="ghost" id="lgLoad">Показати</button>
         <button class="ghost" id="lgRestart">Перезапустити службу</button>
       </div>

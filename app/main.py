@@ -5,13 +5,18 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import auth, config, services
-from .models import CameraSettings, Login, MavlinkSettings, PasswordChange, VpnSettings
+import os
+
+from . import auth, config, services, tailscale
+from .models import (CameraSettings, Login, MavlinkSettings, PasswordChange, TailscaleLogin,
+                     TailscaleSettings)
+from .scanner import ScanJob
 from .telemetry import Telemetry
 
 app = FastAPI(title="pi-bridge", docs_url=None, redoc_url=None)
 STATIC = Path(__file__).resolve().parent.parent / "static"
 telemetry = Telemetry(config.load().telemetry_port or 14555)
+scan_job = ScanJob()
 authed = [Depends(auth.require_auth)]
 
 
@@ -57,10 +62,16 @@ def change_password(body: PasswordChange):
 @app.get("/api/status", dependencies=authed)
 def status():
     s = config.load()
+    fcs = [{"name": f.name, "label": f.label, "device": f.device, "enabled": f.enabled,
+            "sysid": f.sysid, "present": os.path.exists(f.device)} for f in s.mavlink.flight_controllers]
+    ts = tailscale.status()
     return {
-        "vehicle": telemetry.snapshot(),
+        "vehicles": telemetry.snapshot(),
+        "flight_controllers": fcs,
         "services": {n: services.unit_state(n) for n in services.UNITS},
-        "vpn": services.wg_status() | {"enabled": s.vpn.enabled},
+        "tailscale": {k: ts.get(k) for k in ("installed", "state", "hostname", "dns", "ips", "health")}
+                     | {"peers_online": sum(p["online"] for p in ts.get("peers", [])),
+                        "gcs_paths": [p for p in ts.get("peers", []) if p["active"]]},
         "system": services.system_info(),
         "default_password": not s.password_hash,
         "dry_run": config.DRY_RUN,
@@ -72,7 +83,7 @@ def status():
 def get_config():
     s = config.load()
     return {"mavlink": s.mavlink.model_dump(), "cameras": s.cameras.model_dump(),
-            "vpn": s.vpn.model_dump() | {"public_key": services.wg_pubkey(s.vpn_private_key)}}
+            "tailscale": s.tailscale.model_dump()}
 
 
 def _result(code: int, out: str):
@@ -81,9 +92,6 @@ def _result(code: int, out: str):
 
 @app.put("/api/config/mavlink", dependencies=authed)
 def put_mavlink(body: MavlinkSettings):
-    names = [e.name for e in body.gcs_endpoints]
-    if len(set(names)) != len(names) or {"fc", "webui"} & set(names):
-        raise HTTPException(422, "Назви кінцевих точок мають бути унікальні (fc і webui зарезервовані)")
     s = config.load(); s.mavlink = body; config.save(s)
     return _result(*services.apply("mavlink-router", s))
 
@@ -100,16 +108,59 @@ def put_cameras(body: CameraSettings):
     return _result(*services.apply("mediamtx", s))
 
 
-@app.put("/api/config/vpn", dependencies=authed)
-def put_vpn(body: VpnSettings):
-    s = config.load(); s.vpn = body; config.save(s)
-    return _result(*services.apply("vpn", s))
+# ---------------- автопошук політників ----------------
+@app.post("/api/mavlink/scan", dependencies=authed)
+def scan_start():
+    was_active = services.unit_state("mavlink-router") == "active"
+
+    def before():
+        if was_active:
+            services.stop("mavlink-router")
+
+    def after():
+        if was_active:
+            services.restart("mavlink-router")
+
+    if not scan_job.start(before, after):
+        raise HTTPException(409, "Пошук уже триває")
+    return {"ok": True, "router_paused": was_active}
 
 
-@app.post("/api/vpn/genkey", dependencies=authed)
-def vpn_genkey():
-    s = config.load(); s.vpn_private_key = services.wg_genkey(); config.save(s)
-    return {"public_key": services.wg_pubkey(s.vpn_private_key)}
+@app.get("/api/mavlink/scan", dependencies=authed)
+def scan_state():
+    return scan_job.snapshot()
+
+
+# ---------------- Tailscale ----------------
+@app.get("/api/tailscale", dependencies=authed)
+def ts_status():
+    return tailscale.status()
+
+
+@app.put("/api/config/tailscale", dependencies=authed)
+def put_tailscale(body: TailscaleSettings):
+    s = config.load(); s.tailscale = body; config.save(s)
+    return _result(*tailscale.apply(body))
+
+
+@app.post("/api/tailscale/login", dependencies=authed)
+def ts_login(body: TailscaleLogin):
+    return _result(*tailscale.login(config.load().tailscale, body.auth_key))
+
+
+@app.post("/api/tailscale/logout", dependencies=authed)
+def ts_logout():
+    return _result(*tailscale.logout())
+
+
+@app.post("/api/tailscale/ping/{ip}", dependencies=authed)
+def ts_ping(ip: str):
+    import ipaddress
+    try:
+        ipaddress.ip_address(ip)
+    except ValueError:
+        raise HTTPException(422, "Невірна IP-адреса")
+    return _result(*tailscale.ping(ip))
 
 
 # ---------------- служби ----------------

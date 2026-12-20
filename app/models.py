@@ -1,12 +1,12 @@
 """Схеми налаштувань. Суворі обмеження полів не дають вписати у файли
 конфігурації зайві рядки (наприклад, через символ нового рядка)."""
 from typing import Literal, Optional
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 NAME = r"^[a-zA-Z0-9_-]{1,32}$"
 HOST = r"^[a-zA-Z0-9.:\-]{1,253}$"
-DEVICE = r"^/dev/[a-zA-Z0-9_/\-.]{1,64}$"
-B64KEY = r"^[A-Za-z0-9+/]{42,43}=?$"
+DEVICE = r"^/dev/[a-zA-Z0-9_/\-.:+]{1,200}$"
+HOSTNAME = r"^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$|^$"
 
 
 class GcsEndpoint(BaseModel):
@@ -16,12 +16,59 @@ class GcsEndpoint(BaseModel):
     mode: Literal["normal", "server"] = "normal"
 
 
-class MavlinkSettings(BaseModel):
-    serial_device: str = Field("/dev/serial0", pattern=DEVICE)
-    baud: Literal[57600, 115200, 230400, 460800, 500000, 921600, 1500000] = 921600
+BAUDS = (57600, 115200, 230400, 460800, 500000, 921600, 1500000, 2000000)
+
+
+class FlightController(BaseModel):
+    name: str = Field(pattern=NAME)
+    enabled: bool = True
+    device: str = Field(pattern=DEVICE)
+    baud: int = 921600
     flow_control: bool = False
+    # те, що побачив автопошук: для підписів на сторінці стану
+    sysid: Optional[int] = Field(None, ge=1, le=255)
+    label: str = Field("", max_length=120)
+
+    @field_validator("device")
+    @classmethod
+    def _dev(cls, v: str) -> str:
+        if ".." in v:
+            raise ValueError("Недопустимий шлях")
+        return v
+
+    @field_validator("baud")
+    @classmethod
+    def _baud(cls, v: int) -> int:
+        if v not in BAUDS:
+            raise ValueError(f"Швидкість має бути однією з {BAUDS}")
+        return v
+
+
+class MavlinkSettings(BaseModel):
+    flight_controllers: list[FlightController] = Field(default_factory=list, max_length=6)
     tcp_server_port: int = Field(5760, ge=0, le=65535)  # 0 = вимкнено
     gcs_endpoints: list[GcsEndpoint] = Field(default_factory=list, max_length=8)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate(cls, d):
+        # старий формат: один політник у полях serial_device/baud
+        if isinstance(d, dict) and "serial_device" in d and "flight_controllers" not in d:
+            d = dict(d)
+            d["flight_controllers"] = [{"name": "fc1", "device": d.pop("serial_device"),
+                                        "baud": d.pop("baud", 921600),
+                                        "flow_control": d.pop("flow_control", False)}]
+        return d
+
+    @model_validator(mode="after")
+    def _unique(self):
+        names = [f.name for f in self.flight_controllers] + [e.name for e in self.gcs_endpoints]
+        if len(set(names)) != len(names) or "webui" in names:
+            raise ValueError("Назви політників і наземних станцій мають бути унікальні (webui зарезервовано)")
+        devs = [f.device for f in self.flight_controllers]
+        if len(set(devs)) != len(devs):
+            raise ValueError("Один порт вказано для двох політників")
+        return self
 
 
 class Camera(BaseModel):
@@ -49,23 +96,14 @@ class CameraSettings(BaseModel):
     cameras: list[Camera] = Field(default_factory=list, max_length=6)
 
 
-class VpnSettings(BaseModel):
-    enabled: bool = False
-    address: str = Field("10.8.0.2/24", pattern=r"^[0-9a-fA-F.:]+/\d{1,3}$")
-    listen_port: int = Field(0, ge=0, le=65535)
-    peer_public_key: str = ""
-    peer_endpoint: str = Field("", pattern=r"^([a-zA-Z0-9.\-]+|\[[0-9a-fA-F:]+\]):\d{1,5}$|^$")
-    allowed_ips: str = Field("10.8.0.0/24", pattern=r"^[0-9a-fA-F.:/, ]+$")
-    keepalive: int = Field(25, ge=0, le=3600)
-    mtu: int = Field(1380, ge=1100, le=1500)
+class TailscaleSettings(BaseModel):
+    hostname: str = Field("", pattern=HOSTNAME)
+    ssh: bool = True          # Tailscale SSH: доступ до консолі Pi без відкритого порту 22
+    accept_dns: bool = False  # не чіпати DNS на борту (стабільніше на LTE)
 
-    @field_validator("peer_public_key")
-    @classmethod
-    def _key(cls, v: str) -> str:
-        import re
-        if v and not re.match(B64KEY, v):
-            raise ValueError("Невірний формат публічного ключа WireGuard")
-        return v
+
+class TailscaleLogin(BaseModel):
+    auth_key: str = Field("", pattern=r"^(tskey-[A-Za-z0-9-]{10,200})?$")
 
 
 class PasswordChange(BaseModel):
@@ -79,10 +117,9 @@ class Login(BaseModel):
 
 class Settings(BaseModel):
     mavlink: MavlinkSettings = Field(default_factory=lambda: MavlinkSettings(
-        gcs_endpoints=[GcsEndpoint(name="gcs", address="10.8.0.1", port=14550)]))
+        gcs_endpoints=[GcsEndpoint(name="gcs", address="0.0.0.0", port=14550, mode="server")]))
     cameras: CameraSettings = Field(default_factory=lambda: CameraSettings(
         cameras=[Camera(name="cam1", type="csi")]))
-    vpn: VpnSettings = Field(default_factory=VpnSettings)
-    vpn_private_key: str = ""
+    tailscale: TailscaleSettings = Field(default_factory=TailscaleSettings)
     password_hash: str = ""
     telemetry_port: Optional[int] = 14555
