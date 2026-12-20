@@ -77,7 +77,11 @@ PY
 )
 
 echo "== Пароль адміністратора веб-інтерфейсу"
-(cd /opt/pi-bridge && venv/bin/python -m app.setpass) || echo "Пропущено: діятиме пароль 'admin', змініть його у веб-інтерфейсі"
+if (cd /opt/pi-bridge && venv/bin/python -c "from app import config; exit(0 if config.load().password_hash else 1)"); then
+  echo "Пароль уже задано — залишаю"
+else
+  (cd /opt/pi-bridge && venv/bin/python -m app.setpass) || echo "Пропущено: діятиме пароль 'admin', змініть його у веб-інтерфейсі"
+fi
 
 systemctl daemon-reload
 systemctl enable --now mavlink-router mediamtx pi-bridge pi-bridge-router
