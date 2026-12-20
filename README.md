@@ -122,7 +122,11 @@ sudo ./deploy/update.sh
   Або в QGC: Application Settings → Comm Links → UDP/TCP на Tailscale-IP Pi.
 - **Відео.** Application Settings → General → Video → Source: *RTSP Video Stream*,
   URL `rtsp://<Tailscale-IP Pi>:<порт RTSP>/<назва камери>`. H.265 відтворюють лише нові версії QGC, тому для QGC краще H.264.
-- **Звук.** QGC звук із відео не відтворює і не вміє передавати голос. Для звуку тримайте поруч вкладку «Звук» веб-інтерфейсу.
+- **Звук (збірка [qgc-custom](https://github.com/Valentin-1990/qgc-custom)).** Звук камери: кнопка 🔈 у віконці камери.
+  Голос у динаміки Pi: у налаштуваннях камери (Video → Cameras) поле **Speakers** = `rtsp://<Tailscale-IP Pi>:<порт RTSP>/talk`
+  (кнопка «Fill in from the camera's Pi Bridge» підставить сама), далі кнопка 🎙 у віконці камери: утримуйте, щоб говорити,
+  або коротко натисніть для перемикача. Помаранчева — з'єднання, червона — вас чути.
+  Звичайний QGC звук не відтворює: тоді користуйтесь вкладкою «Звук» веб-інтерфейсу.
 
 ## Звук: динаміки на Pi і мікрофон камери
 

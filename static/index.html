@@ -106,7 +106,7 @@
       <span class="p-srt-row">SRT (краще для поганих каналів): <code>srt://&lt;IP Pi&gt;:<span class="p-srt">8890</span>?streamid=read:&lt;назва&gt;</code><br></span>
       Напряму з камери (якщо її підмережа додана у вкладці «Мережа» з позначкою Tailscale): її власна адреса, напр. <code>rtsp://192.168.144.101:554/...</code>.<br>
       <b>QGroundControl:</b> Application Settings → General → Video → Source: «RTSP Video Stream», URL
-      <code>rtsp://&lt;Tailscale-IP Pi&gt;:<span class="p-rtsp">8554</span>/&lt;назва&gt;</code>. Звук QGC не відтворює — для нього вкладка «Звук».<br>
+      <code>rtsp://&lt;Tailscale-IP Pi&gt;:<span class="p-rtsp">8554</span>/&lt;назва&gt;</code>. Звук камери: кнопка 🔈 у віконці камери (збірка qgc-custom); голос у динаміки: кнопка 🎙 з адресою «Speakers» <code>rtsp://&lt;IP Pi&gt;:<span class="p-rtsp">8554</span>/talk</code>.<br>
       Через LTE краще дивитися через Pi: камера віддає один потік, і канал не забивається кількома копіями.</p>
     </div>
   </section>
@@ -138,7 +138,7 @@
     <div class="card">
       <h3>Слухати мікрофон камери</h3>
       <p class="muted">Звук іде з потоку камери (увімкніть аудіо в налаштуваннях самої IP-камери: Аудіо/Audio, кодек AAC або G.711).
-        QGroundControl звук з відео не відтворює, тому слухайте тут, поруч із QGC.</p>
+        Те саме вміє збірка qgc-custom (кнопка 🔈 у віконці камери); звичайний QGroundControl звук не відтворює.</p>
       <div id="auCams"></div>
     </div>
     <div class="card">
