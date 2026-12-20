@@ -121,7 +121,9 @@ def check_conflicts(r: RouterSettings, force: bool, current: RouterSettings | No
 def dnsmasq_conf(r: RouterSettings) -> str:
     net = ipaddress.ip_network(r.network)
     out = ["# Згенеровано pi-bridge", f"interface={r.interface}", "bind-dynamic", "except-interface=lo",
-           f"dhcp-leasefile={LEASES}", "dhcp-authoritative",
+           f"dhcp-leasefile={LEASES}",
+           # НЕ authoritative: якщо порт камер випадково ввімкнуть у домашню мережу, Pi не
+           # відхилятиме (NAK) чужі оренди і не зламає адреси домашнім пристроям
            f"dhcp-range={r.dhcp_start},{r.dhcp_end},{net.netmask},{r.lease_hours}h",
            f"dhcp-option=option:router,{r.ip}"]
     if r.cameras_internet:
