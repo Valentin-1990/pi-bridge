@@ -27,8 +27,24 @@ echo "== mavlink-router"
 if ! command -v mavlink-routerd >/dev/null; then
   tmp=$(mktemp -d)
   git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/mavlink-router/mavlink-router "$tmp/mr"
-  (cd "$tmp/mr" && meson setup build . -Dsystemdsystemunitdir=/etc/systemd/system && ninja -C build && ninja -C build install)
+  # Zero 2 W (512 МБ): кілька паралельних компіляторів не вміщаються в пам'ять — збираємо в 1 потік
+  # і на час збірки додаємо тимчасовий swap, якщо пам'яті разом зі swap менше ~1.5 ГБ
+  mem_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+  swap_mb=$(awk '/SwapTotal/ {print int($2/1024)}' /proc/meminfo)
+  jobs=$(nproc); [ "$mem_mb" -lt 1500 ] && jobs=1
+  tmpswap=""
+  if [ $((mem_mb + swap_mb)) -lt 1500 ]; then
+    tmpswap=/var/tmp/pibridge-build.swap
+    echo "Мало пам'яті (${mem_mb} МБ + swap ${swap_mb} МБ): тимчасовий swap 1 ГБ на час збірки"
+    fallocate -l 1G "$tmpswap" 2>/dev/null || dd if=/dev/zero of="$tmpswap" bs=1M count=1024 status=none
+    chmod 600 "$tmpswap" && mkswap -q "$tmpswap" && swapon "$tmpswap" || { rm -f "$tmpswap"; tmpswap=""; }
+  fi
+  echo "Збірка mavlink-router у ${jobs} потік(и) — на слабких платах це 10–25 хвилин"
+  rc=0
+  (cd "$tmp/mr" && meson setup build . -Dsystemdsystemunitdir=/etc/systemd/system && ninja -j "$jobs" -C build && ninja -C build install) || rc=$?
+  [ -n "$tmpswap" ] && { swapoff "$tmpswap"; rm -f "$tmpswap"; }
   rm -rf "$tmp"
+  [ "$rc" -eq 0 ] || { echo "Збірка mavlink-router не вдалася"; exit 1; }
 fi
 
 echo "== MediaMTX"
