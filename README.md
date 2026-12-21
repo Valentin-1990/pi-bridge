@@ -204,9 +204,12 @@ QGroundControl показує її як ще одну батарею (напру
 4. SYSID = 0 — береться з heartbeat політника (якщо їх кілька — найменший). Для кількох апаратів задайте явно.
 5. Потрібен локальний вихід телеметрії (вкладка MAVLink), бо саме через нього Pi пише в mavlink-router.
 
-Bluetooth на Pi 4: якщо в `/boot/firmware/config.txt` є `dtoverlay=disable-bt` (UART звільнено для політника),
-вбудований Bluetooth вимкнено — підключіть USB-Bluetooth-адаптер. Служба `bluetooth` (bluez) ставиться
-скриптами встановлення/оновлення. Якщо дані перестали йти на 30 с, Pi перепідключається сам;
+**Bluetooth і UART політника одночасно.** Вбудований Bluetooth займає повноцінний UART. Скрипти встановлення
+й оновлення (`deploy/bt-uart.sh`) переносять його на mini-UART (`dtoverlay=miniuart-bt` + фіксована частота ядра),
+тож `/dev/serial0` (GPIO 14/15) лишається політнику, а Bluetooth працює. Налаштування дописуються блоком у
+`/boot/firmware/config.txt` окремо для Pi 4/400, Pi 3 і Zero 2 W (копія старого файлу — `config.txt.pibridge.bak`),
+старий `dtoverlay=disable-bt` коментується. Після цього потрібне перезавантаження. Не чіпати config.txt:
+`sudo PIBRIDGE_BT=off ./deploy/update.sh`. На платі без Bluetooth — USB-Bluetooth-адаптер. Якщо дані перестали йти на 30 с, Pi перепідключається сам;
 застарілі (за замовчуванням 10 с) дані в MAVLink не надсилаються, тож QGC покаже, що батарея зникла.
 
 ## Tailscale

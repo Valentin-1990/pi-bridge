@@ -39,7 +39,6 @@ if ! command -v tailscale >/dev/null; then
   curl -fsSL https://tailscale.com/install.sh | sh
 fi
 systemctl enable --now tailscaled
-systemctl enable --now bluetooth 2>/dev/null || echo "Bluetooth: служба недоступна (BMS по BLE не працюватиме)"
 
 echo "== UART до політного контролера (вимикаємо консоль на serial, вмикаємо порт)"
 if command -v raspi-config >/dev/null; then
@@ -52,9 +51,8 @@ CFG=/boot/firmware/config.txt; [ -f "$CFG" ] || CFG=/boot/config.txt
 #   dtoverlay=uart3  -> /dev/ttyAMA2  (GPIO4/5)
 #   dtoverlay=uart4  -> /dev/ttyAMA3  (GPIO8/9)
 #   dtoverlay=uart5  -> /dev/ttyAMA4  (GPIO12/13)
-# Bluetooth займає повноцінний UART (PL011); переносимо його, щоб /dev/serial0 був стабільним на 921600
-grep -q '^dtoverlay=disable-bt' "$CFG" || echo 'dtoverlay=disable-bt' >> "$CFG"
-systemctl disable --now hciuart 2>/dev/null || true
+# Bluetooth (для BMS) переносимо на mini-UART: повноцінний UART /dev/serial0 лишається політнику (стабільно на 921600)
+"$SRC/deploy/bt-uart.sh"
 
 echo "== pi-bridge"
 mkdir -p /opt/pi-bridge /etc/pi-bridge /etc/mavlink-router /etc/mediamtx
