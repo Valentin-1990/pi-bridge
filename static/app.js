@@ -697,6 +697,74 @@ $("pwSave").onclick = async () => {
 };
 $("reboot").onclick = async () => { if (confirm("Перезавантажити Raspberry Pi? Зв'язок зникне приблизно на хвилину.")) await api("POST", "/api/system/reboot"); };
 
+// ---------- Wi-Fi ----------
+const bars = (s) => s == null ? "—" : `${s}% ${s >= 70 ? "▂▄▆█" : s >= 50 ? "▂▄▆_" : s >= 30 ? "▂▄__" : "▂___"}`;
+let wfWatch = false;
+async function loadWifi() {
+  let w; try { w = await api("GET", "/api/wifi"); } catch { return; }
+  const a = w.active;
+  dl($("wfNow"), w.iface ? [
+    ["Адаптер", w.iface],
+    ["Wi-Fi", w.radio === false ? "вимкнено" : a ? `«${a.ssid}»` : "не підключено", a ? "ok" : "warn"],
+    ...(a ? [["Сигнал", bars(a.signal), a.signal != null && a.signal < 35 ? "warn" : ""], ["IP", a.ip]] : []),
+  ] : [["Адаптер", "Wi-Fi не знайдено", "bad"]]);
+  $("wfWarn").innerHTML = w.radio === false ? `Wi-Fi вимкнено. <button class="ghost" id="wfOn">Увімкнути Wi-Fi</button>` : "";
+  if (w.radio === false) $("wfOn").onclick = () => api("POST", "/api/wifi-radio", { on: true }).then(loadWifi);
+  const rows = [...w.saved].sort((x, y) => y.priority - x.priority);
+  $("wfSaved").innerHTML = rows.length ? rows.map((s) => `<tr data-u="${esc(s.uuid)}"><td>${esc(s.ssid)}${s.name !== s.ssid ? ` <span class="muted small">(${esc(s.name)})</span>` : ""}</td>
+    <td><input type="number" class="prio" value="${s.priority}" min="-999" max="999" style="width:80px"></td>
+    <td class="${s.active ? "ok" : "muted"}">${s.active ? "підключено" : s.autoconnect ? "" : "без автопідключення"}</td>
+    <td class="row"><button class="ghost con" ${s.active || w.job.busy ? "disabled" : ""}>Підключити</button><button class="ghost del">Видалити</button></td></tr>`).join("")
+    : `<tr><td colspan="4" class="muted">Немає збережених мереж</td></tr>`;
+  $("wfSaved").querySelectorAll("tr[data-u]").forEach((tr) => {
+    const u = tr.dataset.u, s = w.saved.find((x) => x.uuid === u);
+    tr.querySelector(".prio").onchange = (e) => api("PUT", `/api/wifi/${u}`, { priority: +e.target.value }).then(loadWifi).catch((er) => alert(er.message));
+    tr.querySelector(".con").onclick = () => api("POST", `/api/wifi/${u}/connect`).then(() => wifiPoll()).catch((er) => alert(er.message));
+    tr.querySelector(".del").onclick = () => {
+      if (!confirm(s.active ? `«${s.ssid}» зараз підключена. Видалити? Якщо інших мереж немає, Pi залишиться без Wi-Fi.` : `Видалити мережу «${s.ssid}»?`)) return;
+      api("DELETE", `/api/wifi/${u}`).then(loadWifi).catch((er) => alert(er.message));
+    };
+  });
+  const j = w.job;
+  if (j.busy || wfWatch && j.text) {
+    const out = $("wfOut"); out.classList.remove("hidden");
+    out.className = "log small " + (j.busy ? "" : j.ok ? "ok" : "bad"); out.textContent = (j.busy ? "⏳ " : j.ok ? "✓ " : "✗ ") + j.text;
+  }
+  return w;
+}
+async function wifiPoll() {
+  wfWatch = true;
+  await new Promise((r) => setTimeout(r, 500));
+  for (let i = 0; i < 80; i++) {   // зв'язок може зникнути на час перемикання — просто чекаємо
+    const w = await loadWifi().catch(() => null);
+    if (w && !w.job.busy) break;
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  wfWatch = false;
+}
+$("wfScan").onclick = async () => {
+  const b = $("wfScan"), box = $("wfScanBox"); b.disabled = true; b.textContent = "Шукаю…";
+  try {
+    const r = await api("POST", "/api/wifi/scan"); box.classList.remove("hidden");
+    box.innerHTML = r.networks.length ? `<table class="tbl"><tr><th>Мережа</th><th>Сигнал</th><th>Захист</th><th>Канал</th><th></th></tr>` +
+      r.networks.map((n) => `<tr><td>${esc(n.ssid)}</td><td>${bars(n.signal)}</td><td>${esc(n.security || "відкрита")}</td><td>${n.chan}</td>
+        <td><button class="ghost" data-s="${esc(n.ssid)}">Вибрати</button></td></tr>`).join("") + "</table>"
+      : `<p class="muted">Мереж не знайдено</p>`;
+    box.querySelectorAll("button[data-s]").forEach((x) => x.onclick = () => { $("wfSsid").value = x.dataset.s; $("wfPw").focus(); });
+  } catch (e) { box.classList.remove("hidden"); box.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+  b.disabled = false; b.textContent = "Шукати";
+};
+$("wfAdd").onclick = async () => {
+  const out = $("wfOut"); out.classList.remove("hidden"); out.className = "log small"; out.textContent = "Збереження…";
+  try {
+    const r = await api("POST", "/api/wifi", { ssid: $("wfSsid").value.trim(), password: $("wfPw").value, priority: +$("wfPrio").value,
+      hidden: $("wfHidden").checked, connect: $("wfNowChk").checked });
+    out.textContent = (r.ok ? "✓ " : "✗ ") + r.output; out.classList.add(r.ok ? "ok" : "bad");
+    if (r.ok) { $("wfPw").value = ""; if ($("wfNowChk").checked) wifiPoll(); else loadWifi(); }
+  } catch (e) { out.textContent = "✗ " + e.message; out.classList.add("bad"); }
+};
+document.querySelector('#tabs [data-tab="net"]').addEventListener("click", () => loadWifi());
+
 // ---------- BMS ----------
 const bmsRows = (b) => {
   const d = b.data, r = [];

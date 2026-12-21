@@ -85,6 +85,15 @@ sudo ./deploy/update.sh
 
 На ArduPilot для порту, з'єднаного з Pi: `SERIALx_PROTOCOL=2`, `SERIALx_BAUD=921`.
 
+## Wi-Fi (Starlink, роутер, телефон)
+
+Вкладка **Мережа → Wi-Fi**: поточна мережа і сигнал, пошук мереж поруч, збережені мережі з пріоритетом
+(Pi сам підключається до доступної з найбільшим). «Підключити» перемикає у фоні: якщо нова мережа не підключилася
+(невірний пароль, немає поруч), Pi повертається на попередню. Паролі зберігає лише NetworkManager на Pi.
+
+Starlink: звичайний режим роутера (не bypass — там адреса 100.x, як у Tailscale). Роутер Starlink роздає
+`192.168.1.x`, тому камери тримайте в іншій підмережі (наприклад, `192.168.4.x`).
+
 ## Камери з різних підмереж на одному порту (LAN alias)
 
 Вкладка **Мережа** → «Додаткові адреси на порту». Для кожної підмережі камер додайте вільну адресу для Pi,
@@ -256,6 +265,7 @@ app/camhttp.py     HTTP Digest/Basic до камер (одна спроба па
 app/generators.py  генерація main.conf (mavlink-router) і mediamtx.yml
 app/services.py    systemd, журнали, стан Pi
 app/telemetry.py   телеметрія з кількох апаратів для сторінки стану; вихід у mavlink-router
+app/wifi.py        Wi-Fi через NetworkManager (пошук, пріоритети, безпечне перемикання)
 app/bms.py         BMS по Bluetooth LE (JK, JBD) → BATTERY_STATUS
 static/            веб-інтерфейс (без збирання)
 deploy/            install.sh і systemd-юніти

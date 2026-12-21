@@ -1,16 +1,16 @@
 import asyncio
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Path as ApiPath, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, Response as RawResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 import os
 
-from . import audio, auth, bms, camctl, config, network, services, tailscale, video
+from . import audio, auth, bms, camctl, config, network, services, tailscale, video, wifi
 from .generators import MIC_PATH, TALK_PATH
 from .models import (AudioSettings, BmsSettings, CameraControl, CameraSettings, Login, MavlinkSettings, NetworkSettings, PasswordChange,
-                     TailscaleLogin, TailscaleSettings)
+                     TailscaleLogin, TailscaleSettings, WifiAdd, WifiPriority, WifiRadio)
 from .scanner import ScanJob
 from .telemetry import Telemetry
 
@@ -19,6 +19,7 @@ STATIC = Path(__file__).resolve().parent.parent / "static"
 telemetry = Telemetry(config.load().telemetry_port or 14555)
 scan_job = ScanJob()
 bms_worker = bms.BmsWorker(lambda: config.load().bms, telemetry)
+wifi_mgr = wifi.Wifi(lambda: next((i["name"] for i in network.interfaces() if i["kind"] == "wifi"), None))
 authed = [Depends(auth.require_auth)]
 controller = [Depends(auth.require_auth_or_key)]
 
@@ -363,6 +364,54 @@ def put_network(body: NetworkSettings):
 @app.get("/api/network/devices", dependencies=authed)
 def net_devices(deep: bool = False):
     return network.devices(config.load().network, deep)
+
+
+# ---------------- Wi-Fi ----------------
+UUID_RE = r"^[0-9a-fA-F-]{36}$"
+
+
+@app.get("/api/wifi", dependencies=authed)
+def wifi_status():
+    return wifi_mgr.status()
+
+
+@app.post("/api/wifi/scan", dependencies=authed)
+def wifi_scan():
+    try:
+        return {"networks": wifi_mgr.scan()}
+    except RuntimeError as e:
+        raise HTTPException(503, str(e))
+
+
+@app.post("/api/wifi", dependencies=authed)
+def wifi_add(body: WifiAdd):
+    code, out, uuid = wifi_mgr.add(body.ssid, body.password, body.priority, body.hidden)
+    if code == 0 and body.connect and uuid:
+        wifi_mgr.connect(uuid)
+        out += ". Підключаюсь…"
+    return _result(code, out)
+
+
+@app.put("/api/wifi/{uuid}", dependencies=authed)
+def wifi_priority(body: WifiPriority, uuid: str = ApiPath(pattern=UUID_RE)):
+    return _result(*wifi_mgr.set_priority(uuid, body.priority))
+
+
+@app.delete("/api/wifi/{uuid}", dependencies=authed)
+def wifi_delete(uuid: str = ApiPath(pattern=UUID_RE)):
+    return _result(*wifi_mgr.delete(uuid))
+
+
+@app.post("/api/wifi/{uuid}/connect", dependencies=authed)
+def wifi_connect(uuid: str = ApiPath(pattern=UUID_RE)):
+    if not wifi_mgr.connect(uuid):
+        raise HTTPException(409, "Уже триває підключення")
+    return {"ok": True}
+
+
+@app.post("/api/wifi-radio", dependencies=authed)
+def wifi_radio(body: WifiRadio):
+    return _result(*wifi_mgr.radio(body.on))
 
 
 # ---------------- Tailscale ----------------

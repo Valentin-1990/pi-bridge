@@ -207,6 +207,28 @@
   <!-- МЕРЕЖА -->
   <section id="tab-net" class="hidden">
     <div class="card">
+      <h3>Wi-Fi (інтернет: Starlink, роутер, точка доступу телефона)</h3>
+      <dl id="wfNow"></dl>
+      <p id="wfWarn" class="warnTxt small"></p>
+      <h4 class="sub">Збережені мережі</h4>
+      <p class="muted small">Pi сам підключається до доступної мережі з найбільшим пріоритетом. Паролі зберігаються лише на Pi.</p>
+      <table class="tbl"><thead><tr><th>Мережа</th><th>Пріоритет</th><th>Стан</th><th></th></tr></thead><tbody id="wfSaved"></tbody></table>
+      <h4 class="sub">Додати мережу</h4>
+      <div class="form">
+        <label>Назва мережі (SSID)<span class="row"><input id="wfSsid" maxlength="32">
+          <button class="ghost" id="wfScan" type="button">Шукати</button></span></label>
+        <label>Пароль<input id="wfPw" type="password" maxlength="63" placeholder="порожньо — відкрита мережа або не змінювати" autocomplete="new-password"></label>
+        <label>Пріоритет (більше — важливіше)<input id="wfPrio" type="number" value="10" min="-999" max="999"></label>
+        <label class="chk"><input type="checkbox" id="wfHidden"> Прихована мережа</label>
+        <label class="chk"><input type="checkbox" id="wfNowChk" checked> Підключитися зараз</label>
+      </div>
+      <div id="wfScanBox" class="hidden" style="margin-top:10px"></div>
+      <div class="row" style="margin-top:10px"><button id="wfAdd">Зберегти мережу</button></div>
+      <pre id="wfOut" class="log small hidden"></pre>
+      <p class="muted small">Якщо нова мережа не підключиться (невірний пароль, немає поруч), Pi повернеться на попередню.
+        Якщо ви зайшли сюди через цей Wi-Fi, сторінка на час перемикання може зникнути — Tailscale відновиться через нову мережу.</p>
+    </div>
+    <div class="card">
       <h3>Мережеві інтерфейси</h3>
       <table class="tbl"><thead><tr><th>Інтерфейс</th><th>Тип</th><th>Стан</th><th>IPv4</th><th>Роль</th></tr></thead>
         <tbody id="ifRows"></tbody></table>
@@ -224,6 +246,7 @@
         <button class="ghost" id="alAdd">+ Додати адресу</button>
         <select id="alPreset" style="max-width:340px">
           <option value="">Швидко додати для типових камер…</option>
+          <option value="192.168.4.200/24|Камери 192.168.4.x">192.168.4.x</option>
           <option value="192.168.144.200/24|SIYI (камери/гімбали 192.168.144.x)">SIYI — 192.168.144.x</option>
           <option value="192.168.1.200/24|Hikvision / Dahua за замовчуванням (192.168.1.64 / .108)">Hikvision (.64) / Dahua (.108) — 192.168.1.x</option>
           <option value="192.0.0.200/24|Hikvision неактивована (192.0.0.64)">Hikvision неактивована — 192.0.0.64</option>

@@ -223,6 +223,29 @@ class CameraControl(BaseModel):
     ir: Optional[Literal["On", "Off", "Auto"]] = None
 
 
+class WifiAdd(BaseModel):
+    ssid: str = Field(min_length=1, max_length=32)
+    password: str = Field("", max_length=63)
+    priority: int = Field(0, ge=-999, le=999)
+    hidden: bool = False
+    connect: bool = False
+
+    @field_validator("password")
+    @classmethod
+    def _psk(cls, v: str) -> str:
+        if v and len(v) < 8:
+            raise ValueError("пароль Wi-Fi (WPA) — щонайменше 8 символів")
+        return v
+
+
+class WifiPriority(BaseModel):
+    priority: int = Field(ge=-999, le=999)
+
+
+class WifiRadio(BaseModel):
+    on: bool
+
+
 class PasswordChange(BaseModel):
     old_password: str
     new_password: str = Field(min_length=8, max_length=128)
