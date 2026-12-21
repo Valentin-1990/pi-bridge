@@ -335,7 +335,7 @@ async function loadAudio() {
   if (a.card && !st.cards.some((c) => c.id === a.card)) opts.unshift(`<option value="${esc(a.card)}">${esc(a.card)} — не підключена!</option>`);
   sel.innerHTML = opts.join("") || `<option value="">звукових карт не знайдено</option>`;
   sel.value = a.card || (st.cards.find((c) => c.usb) || st.cards[0] || {}).id || "";
-  $("auOn").checked = a.enabled; $("auTs").checked = a.talk_from_tailnet;
+  $("auOn").checked = a.enabled; $("auTs").checked = a.talk_from_tailnet; $("auLan").checked = a.talk_from_lan;
   $("auVol").value = st.volume_now ?? a.volume; $("auVolTxt").textContent = $("auVol").value;
   $("auProblem").textContent = a.enabled ? (st.problem || "") : "";
   const host = (location.hostname.match(/^[\d.]+$/) ? location.hostname : "<Tailscale-IP Pi>"), port = cfg.cameras.ports.rtsp;
@@ -350,7 +350,7 @@ async function loadAudio() {
 }
 $("auVol").oninput = () => $("auVolTxt").textContent = $("auVol").value;
 $("auSave").onclick = () => save("auOut", "/api/config/audio", { enabled: $("auOn").checked, card: $("auCard").value,
-  volume: +$("auVol").value, talk_from_tailnet: $("auTs").checked })
+  volume: +$("auVol").value, talk_from_tailnet: $("auTs").checked, talk_from_lan: $("auLan").checked })
   .then(async () => { cfg = await api("GET", "/api/config"); loadAudio(); });
 $("auTest").onclick = async () => {
   const out = $("auOut"); out.classList.remove("hidden"); out.className = "log small"; out.textContent = "Грає тестовий сигнал…";

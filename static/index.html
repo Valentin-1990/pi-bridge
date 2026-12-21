@@ -119,7 +119,8 @@
         <label class="chk"><input type="checkbox" id="auOn"> Увімкнути звук на Pi</label>
         <label>Карта<select id="auCard"></select></label>
         <label><span>Гучність: <b id="auVolTxt">80</b>%</span><input type="range" id="auVol" min="0" max="100" step="5"></label>
-        <label class="chk"><input type="checkbox" id="auTs"> Дозволити говорити в динаміки з будь-якого пристрою Tailscale (RTSP/SRT, напр. ffmpeg/OBS на НС)</label>
+        <label class="chk"><input type="checkbox" id="auTs"> Дозволити говорити в динаміки з пристроїв Tailscale (QGC, ffmpeg, OBS на НС)</label>
+        <label class="chk"><input type="checkbox" id="auLan"> Дозволити говорити в динаміки з локальної мережі (192.168.x, 10.x, 172.16–31.x)</label>
       </div>
       <p id="auProblem" class="warnTxt small"></p>
       <div class="row" style="margin-top:10px"><button id="auSave">Зберегти</button>
@@ -146,7 +147,7 @@
       <p class="muted">Windows, ffmpeg (назву мікрофона дивіться командою <code>ffmpeg -list_devices true -f dshow -i dummy</code>):</p>
       <pre class="log small" id="auCmd"></pre>
       <p class="muted">У динаміки відтворюється потік <code>talk</code>: публікувати його може лише цей браузер (через Pi) і,
-        якщо дозволено вище, пристрої вашої мережі Tailscale.</p>
+        якщо дозволено вище, пристрої вашої мережі Tailscale та/або локальної мережі.</p>
     </div>
   </section>
 

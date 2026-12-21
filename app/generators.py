@@ -100,12 +100,17 @@ TALK_PATH = "talk"
 def _auth(s: Settings) -> list[str]:
     """Хто що може. Дивитися відео — будь-хто з мережі (як і раніше).
     Публікувати — лише сам Pi (USB-камери, голос із браузера через pi-bridge),
-    а в динаміки (talk) — ще й пристрої з мережі Tailscale, якщо дозволено."""
+    а в динаміки (talk) — ще й пристрої з Tailscale та/або локальної мережі, якщо дозволено."""
     out = ["authInternalUsers:",
            "  - user: any", "    ips: []", "    permissions:", "      - action: read", "      - action: playback",
            "  - user: any", "    ips: ['127.0.0.1', '::1']", "    permissions:",
            "      - action: publish", "      - action: api", "      - action: metrics", "      - action: pprof"]
+    talkers = []
     if s.audio.enabled and s.audio.talk_from_tailnet:
-        out += ["  - user: any", "    ips: ['100.64.0.0/10', 'fd7a:115c:a1e0::/48']", "    permissions:",
+        talkers += ["100.64.0.0/10", "fd7a:115c:a1e0::/48"]
+    if s.audio.enabled and s.audio.talk_from_lan:
+        talkers += ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+    if talkers:
+        out += ["  - user: any", f"    ips: {talkers}", "    permissions:",
                 "      - action: publish", f"        path: {TALK_PATH}"]
     return out
