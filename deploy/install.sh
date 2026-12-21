@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Встановлення pi-bridge на Raspberry Pi 4 (Raspberry Pi OS Bookworm, 64-bit).
+# Встановлення pi-bridge на Raspberry Pi (Raspberry Pi OS Bookworm/Trixie, 64-bit) або інший Linux з apt і systemd.
 # Запуск:  sudo ./deploy/install.sh
 #          sudo PORT=8095 ./deploy/install.sh   # інший порт веб-інтерфейсу (за замовчуванням 8090)
 set -euo pipefail
@@ -11,7 +11,12 @@ if ss -ltn "sport = :${PORT}" | grep -q LISTEN && ! systemctl is-active -q pi-br
   echo "Порт ${PORT} уже зайнятий іншою програмою:"; ss -ltnp "sport = :${PORT}" | tail -n +2
   echo "Запустіть з іншим портом, наприклад: sudo PORT=8095 ./deploy/install.sh"; exit 1
 fi
-ARCH="$(uname -m)"; [ "$ARCH" = "aarch64" ] && MTX_ARCH=arm64 || MTX_ARCH=armv7
+case "$(uname -m)" in   # архітектура для завантаження MediaMTX (Pi, інші ARM-плати, x86 міні-ПК)
+  aarch64) MTX_ARCH=arm64 ;;
+  x86_64)  MTX_ARCH=amd64 ;;
+  armv6l)  MTX_ARCH=armv6 ;;
+  *)       MTX_ARCH=armv7 ;;
+esac
 
 echo "== Пакети"
 apt-get update
