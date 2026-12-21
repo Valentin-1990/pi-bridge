@@ -25,6 +25,7 @@
     <button data-tab="mavlink">MAVLink</button>
     <button data-tab="cameras">Камери</button>
     <button data-tab="audio">Звук</button>
+    <button data-tab="bms">BMS</button>
     <button data-tab="net">Мережа</button>
     <button data-tab="vpn">Tailscale</button>
     <button data-tab="system">Система</button>
@@ -41,6 +42,7 @@
       <div class="card"><h3>Tailscale</h3><dl id="stVpn"></dl></div>
       <div class="card"><h3>Raspberry Pi</h3><dl id="stSys"></dl></div>
       <div class="card"><h3>Служби</h3><dl id="stSvc"></dl></div>
+      <div class="card hidden" id="stBmsCard"><h3>Батарея (BMS)</h3><dl id="stBms"></dl></div>
     </div>
   </section>
 
@@ -161,6 +163,45 @@
       <p class="muted">У динаміки відтворюється потік <code>talk</code>: публікувати його може лише цей браузер (через Pi) і,
         якщо дозволено вище, пристрої вашої мережі Tailscale та/або локальної мережі.</p>
     </div>
+  </section>
+
+  <!-- BMS -->
+  <section id="tab-bms" class="hidden">
+    <div class="card">
+      <h3>BMS по Bluetooth → MAVLink (статус батареї в QGC)</h3>
+      <p class="muted">Pi читає JK BMS або JBD/Xiaoxiang по Bluetooth LE і надсилає <code>BATTERY_STATUS</code> від імені політника
+        (той самий SYSID, компонент BATTERY) — QGC показує її як батарею поруч із батареєю політника.
+        BMS не повинна бути одночасно підключена до телефона.</p>
+      <div class="form">
+        <label class="chk"><input type="checkbox" id="bmOn"> Увімкнути BMS</label>
+        <label>Протокол<select id="bmProto">
+          <option value="auto">Авто (за службами BLE)</option><option value="jk">JK BMS (JK02, 24S/32S)</option>
+          <option value="jbd">JBD / Xiaoxiang / Overkill</option></select></label>
+        <label>MAC-адреса BMS<span class="row"><input id="bmMac" placeholder="C8:47:80:12:34:56">
+          <button class="ghost" id="bmScan" type="button">Шукати</button></span></label>
+        <label class="chk"><input type="checkbox" id="bmInv"> Інвертувати знак струму (якщо розряд показує як заряд)</label>
+        <label>Дані застаріли через, с<input type="number" id="bmStale" min="2" max="120"></label>
+      </div>
+      <div id="bmScanBox" class="hidden" style="margin-top:10px"></div>
+      <h3 style="margin-top:16px">MAVLink</h3>
+      <div class="form">
+        <label class="chk"><input type="checkbox" id="bmMav"> Надсилати BATTERY_STATUS у MAVLink</label>
+        <label>SYSID (0 = як у політника)<input type="number" id="bmSys" min="0" max="255"></label>
+        <label>Компонент (180 = BATTERY)<input type="number" id="bmComp" min="1" max="255"></label>
+        <label>Номер батареї (id; 0 — замість батареї політника)<input type="number" id="bmId" min="0" max="255"></label>
+        <label>Частота, Гц<input type="number" id="bmRate" min="0.2" max="10" step="0.1"></label>
+        <label class="chk"><input type="checkbox" id="bmCells"> Напруги банок (до 14S), інакше — загальна напруга</label>
+      </div>
+      <p id="bmWarn" class="warnTxt small"></p>
+      <div class="row" style="margin-top:10px"><button id="bmSave">Зберегти</button>
+        <button class="ghost" id="bmRe">Перепідключити</button></div>
+      <pre id="bmOut" class="log small hidden"></pre>
+    </div>
+    <div class="grid">
+      <div class="card"><h3>Стан</h3><dl id="bmState"></dl></div>
+      <div class="card"><h3>Батарея</h3><dl id="bmData"></dl></div>
+    </div>
+    <div class="card"><h3>Банки</h3><div id="bmCellsBox" class="cells muted">немає даних</div></div>
   </section>
 
   <!-- МЕРЕЖА -->

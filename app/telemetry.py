@@ -13,6 +13,7 @@ class Telemetry:
         self.port = port
         self.vehicles: dict[int, dict] = {}
         self._lock = threading.Lock()
+        self._conn = None
         threading.Thread(target=self._loop, daemon=True, name="telemetry").start()
 
     def snapshot(self) -> list[dict]:
@@ -29,6 +30,24 @@ class Telemetry:
                     out.append(d)
         return out
 
+    def autopilot_sysid(self) -> int | None:
+        """SYSID політника, що зараз на зв'язку (якщо їх кілька — найменший)."""
+        now = time.time()
+        with self._lock:
+            live = [s for s, v in self.vehicles.items() if now - v["last_hb"] < 5]
+        return min(live) if live else None
+
+    def send(self, frame: bytes) -> bool:
+        """Кадр MAVLink у mavlink-router (той самий локальний вихід, з якого читаємо): звідти — до НС і політника."""
+        conn = self._conn
+        if conn is None or not getattr(conn, "clients", None):   # ще нічого не прийшло від mavlink-router
+            return False
+        try:
+            conn.write(frame)
+            return True
+        except OSError:
+            return False
+
     def _v(self, sysid: int) -> dict:
         return self.vehicles.setdefault(sysid, {"sysid": sysid, "last_hb": 0.0})
 
@@ -36,6 +55,7 @@ class Telemetry:
         while True:
             try:
                 conn = mavutil.mavlink_connection(f"udpin:127.0.0.1:{self.port}", source_system=254)
+                self._conn = conn
                 while True:
                     msg = conn.recv_match(blocking=True, timeout=1)
                     if msg is not None and msg.get_type() != "BAD_DATA":

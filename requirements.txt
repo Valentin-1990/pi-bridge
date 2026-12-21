@@ -3,3 +3,4 @@ uvicorn>=0.29
 pymavlink>=2.4.41
 pyserial>=3.5
 websockets>=12
+bleak>=0.22

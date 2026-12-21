@@ -7,9 +7,9 @@ from fastapi.staticfiles import StaticFiles
 
 import os
 
-from . import audio, auth, camctl, config, network, services, tailscale, video
+from . import audio, auth, bms, camctl, config, network, services, tailscale, video
 from .generators import MIC_PATH, TALK_PATH
-from .models import (AudioSettings, CameraControl, CameraSettings, Login, MavlinkSettings, NetworkSettings, PasswordChange,
+from .models import (AudioSettings, BmsSettings, CameraControl, CameraSettings, Login, MavlinkSettings, NetworkSettings, PasswordChange,
                      TailscaleLogin, TailscaleSettings)
 from .scanner import ScanJob
 from .telemetry import Telemetry
@@ -18,6 +18,7 @@ app = FastAPI(title="pi-bridge", docs_url=None, redoc_url=None)
 STATIC = Path(__file__).resolve().parent.parent / "static"
 telemetry = Telemetry(config.load().telemetry_port or 14555)
 scan_job = ScanJob()
+bms_worker = bms.BmsWorker(lambda: config.load().bms, telemetry)
 authed = [Depends(auth.require_auth)]
 controller = [Depends(auth.require_auth_or_key)]
 
@@ -81,6 +82,7 @@ def status():
         "network": _network_status(s, ts),
         "system": services.system_info(),
         "default_password": not s.password_hash,
+        "bms": bms_worker.snapshot() | {"scan": None} if s.bms.enabled else None,
         "dry_run": config.DRY_RUN,
     }
 
@@ -100,7 +102,7 @@ def get_config():
     s = config.load()
     return {"mavlink": s.mavlink.model_dump(), "cameras": s.cameras.model_dump(),
             "tailscale": s.tailscale.model_dump(), "network": s.network.model_dump(), "audio": s.audio.model_dump(),
-            "control_key": s.control_key}
+            "bms": s.bms.model_dump(), "control_key": s.control_key}
 
 
 @app.post("/api/control-key", dependencies=authed)
@@ -288,6 +290,32 @@ async def audio_talk(ws: WebSocket):
                 await ws.close()
             except Exception:
                 pass
+
+
+# ---------------- BMS (Bluetooth) → MAVLink ----------------
+@app.get("/api/bms", dependencies=authed)
+def bms_state():
+    return bms_worker.snapshot() | {"telemetry_port": config.load().telemetry_port}
+
+
+@app.put("/api/config/bms", dependencies=authed)
+def put_bms(body: BmsSettings):
+    s = config.load(); s.bms = body.model_copy(update={"mac": body.mac.upper()}); config.save(s)
+    bms_worker.reconnect()
+    return {"ok": True, "output": "Збережено. Pi підключиться до BMS за кілька секунд." if body.enabled and body.mac else "Збережено."}
+
+
+@app.post("/api/bms/scan", dependencies=authed)
+def bms_scan():
+    if not bms_worker.request_scan():
+        raise HTTPException(409, "Пошук уже триває")
+    return {"ok": True}
+
+
+@app.post("/api/bms/reconnect", dependencies=authed)
+def bms_reconnect():
+    bms_worker.reconnect()
+    return {"ok": True}
 
 
 # ---------------- автопошук політників ----------------

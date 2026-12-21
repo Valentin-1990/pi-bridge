@@ -44,4 +44,7 @@ a.btnlink{display:inline-block;padding:7px 12px;border-radius:6px;border:1px sol
 button.seg.on{background:var(--acc);border-color:var(--acc);color:#fff}
 button.talk{padding:14px 22px;font-size:16px;user-select:none;touch-action:none} button.talk.on{background:var(--bad)}
 .meter{height:6px;background:#0b0f13;border-radius:3px;margin:10px 0 6px;overflow:hidden} .meter div{height:100%;width:0;background:var(--ok);transition:width .08s}
+.cells{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:6px}
+.cells div{background:#0b0f13;border:1px solid var(--line);border-radius:6px;padding:4px 6px;font-variant-numeric:tabular-nums;font-size:12px}
+.cells div.lo{border-color:var(--bad)} .cells div.hi{border-color:var(--ok)} .cells b{color:var(--muted);font-weight:500;margin-right:4px}
 .aurow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px} .aurow audio{height:32px}

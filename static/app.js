@@ -95,7 +95,11 @@ async function refresh() {
     ["Живлення", s.undervoltage_now ? "НЕДОНАПРУГА" : s.undervoltage_seen ? "була недонапруга" : (s.undervoltage_now === false ? "норма" : null), s.undervoltage_now ? "bad" : s.undervoltage_seen ? "warn" : "ok"],
   ]);
   dl($("stSvc"), Object.entries(st.services).map(([k, x]) => [k, x, x === "active" ? "ok" : x === "dry-run" ? "warn" : "bad"]));
+  $("stBmsCard").classList.toggle("hidden", !st.bms);
+  if (st.bms) dl($("stBms"), [["BMS", st.bms.state_text + (st.bms.error ? ` · ${st.bms.error}` : ""), st.bms.state === "connected" && st.bms.fresh ? "ok" : "bad"],
+    ...(st.bms.data ? bmsRows(st.bms) : [])]);
   if (!$("tab-vpn").classList.contains("hidden")) loadTailscale();
+  bmsTick();
   alStatus(st.network.aliases);
 }
 
@@ -692,6 +696,72 @@ $("pwSave").onclick = async () => {
   catch (e) { $("pwOut").textContent = e.message; $("pwOut").className = "err"; }
 };
 $("reboot").onclick = async () => { if (confirm("Перезавантажити Raspberry Pi? Зв'язок зникне приблизно на хвилину.")) await api("POST", "/api/system/reboot"); };
+
+// ---------- BMS ----------
+const bmsRows = (b) => {
+  const d = b.data, r = [];
+  if (!d) return [["Дані", "немає", "muted"]];
+  r.push(["Напруга", `${d.voltage.toFixed(2)} В`, b.fresh ? "" : "warn"],
+    ["Струм", `${d.current.toFixed(1)} А ${d.current > 0.05 ? "(розряд)" : d.current < -0.05 ? "(заряд)" : ""}`],
+    ["Потужність", `${Math.round(d.power)} Вт`], ["Заряд (SOC)", `${d.soc}%`, d.soc < 20 ? "bad" : d.soc < 35 ? "warn" : "ok"],
+    ["Ємність", `${d.remain_ah.toFixed(1)} / ${d.nominal_ah.toFixed(1)} А·год`]);
+  if (d.cells.length) r.push(["Банки", `${d.cells.length}S · ${d.cell_min}–${d.cell_max} мВ (Δ ${d.cell_max - d.cell_min})`, d.cell_max - d.cell_min > 100 ? "warn" : ""]);
+  return r;
+};
+async function loadBms() {
+  const b = cfg.bms;
+  $("bmOn").checked = b.enabled; $("bmProto").value = b.proto; $("bmMac").value = b.mac; $("bmInv").checked = b.invert_current;
+  $("bmStale").value = b.stale_s; $("bmMav").checked = b.mav_enabled; $("bmSys").value = b.sysid; $("bmComp").value = b.compid;
+  $("bmId").value = b.battery_id; $("bmRate").value = b.rate_hz; $("bmCells").checked = b.send_cells;
+  bmsTick();
+}
+async function bmsTick() {
+  if ($("tab-bms").classList.contains("hidden")) return;
+  let b; try { b = await api("GET", "/api/bms"); } catch { return; }
+  const okState = b.state === "connected" && b.fresh;
+  dl($("bmState"), [
+    ["Підключення", b.state_text, okState ? "ok" : b.state === "off" ? "muted" : b.state === "connected" ? "warn" : "bad"],
+    ["Протокол", b.proto || null], ["Модель", b.data ? [b.data.name, b.data.model].filter(Boolean).join(" · ") || null : null],
+    ["Оновлено", b.age_s != null ? `${b.age_s} с тому` : null, b.fresh ? "" : "warn"],
+    ["Кадри (добрі / биті)", `${b.frames_ok} / ${b.frames_bad}`, b.frames_bad > b.frames_ok ? "warn" : ""],
+    ["MAVLink", b.telemetry_port == null ? "вихід телеметрії вимкнено" : b.mav_sysid ? `SYSID ${b.mav_sysid} · надіслано ${b.mav_sent}` : "чекаю heartbeat політника",
+      b.telemetry_port == null || !b.mav_sysid ? "warn" : "ok"],
+    ["Помилка", b.error || null, b.error ? "bad" : ""]]);
+  const d = b.data;
+  dl($("bmData"), d ? [...bmsRows(b),
+    ["Температури", [...d.temps.map((t) => `${t.toFixed(1)}`), d.mos_temp != null ? `MOS ${d.mos_temp.toFixed(1)}` : ""].filter(Boolean).join(" · ") + " °C"],
+    ["Цикли", d.cycles], ["Заряд / розряд", `${d.chg ? "увімк." : "ВИМК."} / ${d.dis ? "увімк." : "ВИМК."}`, d.chg && d.dis ? "ok" : "bad"],
+    ["Балансування", d.bal ? "йде" : "ні"]] : [["Дані", "немає", "muted"]]);
+  $("bmCellsBox").innerHTML = d && d.cells.length ? d.cells.map((mv, i) =>
+    `<div class="${mv === d.cell_min && d.cell_max - d.cell_min > 5 ? "lo" : mv === d.cell_max && d.cell_max - d.cell_min > 5 ? "hi" : ""}"><b>${i + 1}</b>${(mv / 1000).toFixed(3)}</div>`).join("") : "немає даних";
+  $("bmWarn").textContent = b.telemetry_port == null ? "Вихід телеметрії для веб-інтерфейсу вимкнено — у MAVLink дані не потраплять." : "";
+  $("bmScan").disabled = b.scan_busy; $("bmScan").textContent = b.scan_busy ? "Шукаю…" : "Шукати";
+  if (bmsScanWait && !b.scan_busy) { bmsScanWait = false; renderBmsScan(b.scan); }
+}
+let bmsScanWait = false;
+function renderBmsScan(list) {
+  const box = $("bmScanBox"); box.classList.remove("hidden");
+  const rows = [...list].sort((a, b) => (b.kind ? 1 : 0) - (a.kind ? 1 : 0) || b.rssi - a.rssi);
+  box.innerHTML = rows.length ? `<table class="tbl"><tr><th>Пристрій</th><th>MAC</th><th>Сигнал</th><th>Тип</th><th></th></tr>` +
+    rows.map((x) => `<tr><td>${esc(x.name || "—")}</td><td><code>${esc(x.mac)}</code></td><td>${esc(x.rssi)} дБм</td>
+      <td class="${x.kind ? "ok" : "muted"}">${esc(x.kind || "?")}</td><td><button class="ghost" data-mac="${esc(x.mac)}" data-kind="${esc(x.kind)}">Вибрати</button></td></tr>`).join("") + "</table>"
+    : `<p class="muted">Нічого не знайдено. Увімкніть BMS (у JK — коротко натиснути кнопку) і відключіть її від телефона.</p>`;
+  box.querySelectorAll("button[data-mac]").forEach((bt) => bt.onclick = () => {
+    $("bmMac").value = bt.dataset.mac;
+    if (bt.dataset.kind) $("bmProto").value = bt.dataset.kind.toLowerCase();
+    $("bmOn").checked = true;
+  });
+}
+$("bmScan").onclick = async () => {
+  try { await api("POST", "/api/bms/scan"); bmsScanWait = true; $("bmScan").disabled = true; $("bmScan").textContent = "Шукаю…"; }
+  catch (e) { alert(e.message); }
+};
+$("bmSave").onclick = () => save("bmOut", "/api/config/bms", { enabled: $("bmOn").checked, proto: $("bmProto").value,
+  mac: $("bmMac").value.trim(), invert_current: $("bmInv").checked, stale_s: +$("bmStale").value, mav_enabled: $("bmMav").checked,
+  sysid: +$("bmSys").value, compid: +$("bmComp").value, battery_id: +$("bmId").value, rate_hz: +$("bmRate").value, send_cells: $("bmCells").checked })
+  .then(async () => { cfg = await api("GET", "/api/config"); loadBms(); });
+$("bmRe").onclick = () => api("POST", "/api/bms/reconnect").catch((e) => alert(e.message));
+document.querySelector('#tabs [data-tab="bms"]').addEventListener("click", loadBms);
 
 // ---------- спільне ----------
 async function save(outId, url, body) {

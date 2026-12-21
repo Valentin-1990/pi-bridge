@@ -37,6 +37,8 @@ echo "Порт: ${PORT}"
 
 echo "== Нові залежності"
 command -v amixer >/dev/null || { apt-get update && apt-get install -y alsa-utils; }   # гучність USB-карти
+command -v bluetoothctl >/dev/null || { apt-get update && apt-get install -y bluez; }  # BMS по Bluetooth
+systemctl enable --now bluetooth 2>/dev/null || true
 if ! command -v tailscale >/dev/null; then
   curl -fsSL https://tailscale.com/install.sh | sh
   systemctl enable --now tailscaled

@@ -203,6 +203,21 @@ class AudioSettings(BaseModel):
     talk_from_lan: bool = False      # те саме з локальних мереж (10/8, 172.16/12, 192.168/16)
 
 
+class BmsSettings(BaseModel):
+    """BMS по Bluetooth → BATTERY_STATUS у MAVLink (видно в QGC)."""
+    enabled: bool = False
+    mac: str = Field("", pattern=r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$|^$")
+    proto: Literal["auto", "jk", "jbd"] = "auto"
+    invert_current: bool = False
+    stale_s: int = Field(10, ge=2, le=120)          # скільки секунд без даних вважати їх свіжими
+    mav_enabled: bool = True
+    sysid: int = Field(0, ge=0, le=255)             # 0 — SYSID політника, що на зв'язку
+    compid: int = Field(180, ge=1, le=255)          # MAV_COMP_ID_BATTERY
+    battery_id: int = Field(1, ge=0, le=255)        # 0 зайнятий батареєю самого політника
+    rate_hz: float = Field(1.0, ge=0.2, le=10.0)
+    send_cells: bool = False                        # напруги банок (до 14) замість загальної напруги
+
+
 class CameraControl(BaseModel):
     daynight: Optional[Literal["day", "night", "auto"]] = None
     ir: Optional[Literal["On", "Off", "Auto"]] = None
@@ -225,6 +240,7 @@ class Settings(BaseModel):
     tailscale: TailscaleSettings = Field(default_factory=TailscaleSettings)
     network: NetworkSettings = Field(default_factory=NetworkSettings)
     audio: AudioSettings = Field(default_factory=AudioSettings)
+    bms: BmsSettings = Field(default_factory=BmsSettings)
     password_hash: str = ""
     control_key: str = ""   # ключ для QGC: керування камерами без входу у веб-інтерфейс
     telemetry_port: Optional[int] = 14555

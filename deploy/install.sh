@@ -16,7 +16,7 @@ ARCH="$(uname -m)"; [ "$ARCH" = "aarch64" ] && MTX_ARCH=arm64 || MTX_ARCH=armv7
 echo "== Пакети"
 apt-get update
 apt-get install -y python3-venv python3-dev git meson ninja-build pkg-config gcc g++ \
-                   ffmpeg curl jq alsa-utils
+                   ffmpeg curl jq alsa-utils bluez
 
 echo "== mavlink-router"
 if ! command -v mavlink-routerd >/dev/null; then
@@ -39,6 +39,7 @@ if ! command -v tailscale >/dev/null; then
   curl -fsSL https://tailscale.com/install.sh | sh
 fi
 systemctl enable --now tailscaled
+systemctl enable --now bluetooth 2>/dev/null || echo "Bluetooth: служба недоступна (BMS по BLE не працюватиме)"
 
 echo "== UART до політного контролера (вимикаємо консоль на serial, вмикаємо порт)"
 if command -v raspi-config >/dev/null; then
