@@ -291,8 +291,7 @@ class BleTransport:
             up = name.upper()
             kind = ("JK" if JK_SVC in uu or up.startswith("JK") else
                     "JBD" if JBD_SVC in uu or up.startswith(("XIAOXIANG", "JBD", "SP")) else "")
-            if name or kind:
-                out.append({"mac": dev.address, "name": name, "rssi": adv.rssi, "kind": kind})
+            out.append({"mac": dev.address, "name": name, "rssi": adv.rssi, "kind": kind})
         return sorted(out, key=lambda x: (not x["kind"], -x["rssi"]))
 
     async def connect(self, mac: str, proto: str, on_data, on_lost) -> str:
@@ -346,7 +345,8 @@ class FakeTransport:
         await asyncio.sleep(1.5)
         return [{"mac": FakeTransport.MAC, "name": "JK-B2A16S20P", "rssi": -61, "kind": "JK"},
                 {"mac": "A4:C1:38:00:11:22", "name": "xiaoxiang BMS", "rssi": -78, "kind": "JBD"},
-                {"mac": "5C:F2:86:AA:BB:CC", "name": "Mi Band", "rssi": -85, "kind": ""}]
+                {"mac": "5C:F2:86:AA:BB:CC", "name": "Mi Band", "rssi": -85, "kind": ""},
+                {"mac": "78:D1:B3:8D:0E:65", "name": "", "rssi": -90, "kind": ""}]
 
     async def connect(self, mac, proto, on_data, on_lost) -> str:
         await asyncio.sleep(0.5)
@@ -569,9 +569,7 @@ class BmsWorker:
 
     async def _scan(self, tr) -> None:
         try:
-            self.scan_results = await self._transport_cls.scan(6.0)
-            if not self.scan_results:
-                self.error = "BMS не знайдено: увімкніть BMS (у JK — кнопка) і підійдіть ближче"
+            self.scan_results = await self._transport_cls.scan(6.0)   # підказку «BMS не знайдено» показує сторінка
         except Exception as e:
             self.error = "пошук: " + _err(e)
             if _no_adapter(e):

@@ -738,14 +738,17 @@ async function bmsTick() {
   $("bmScan").disabled = b.scan_busy; $("bmScan").textContent = b.scan_busy ? "Шукаю…" : "Шукати";
   if (bmsScanWait && !b.scan_busy) { bmsScanWait = false; renderBmsScan(b.scan); }
 }
-let bmsScanWait = false;
+let bmsScanWait = false, bmsShowAll = false;
 function renderBmsScan(list) {
   const box = $("bmScanBox"); box.classList.remove("hidden");
-  const rows = [...list].sort((a, b) => (b.kind ? 1 : 0) - (a.kind ? 1 : 0) || b.rssi - a.rssi);
-  box.innerHTML = rows.length ? `<table class="tbl"><tr><th>Пристрій</th><th>MAC</th><th>Сигнал</th><th>Тип</th><th></th></tr>` +
+  const all = [...list].sort((a, b) => (b.kind ? 1 : 0) - (a.kind ? 1 : 0) || b.rssi - a.rssi);
+  const rows = bmsShowAll ? all : all.filter((x) => x.kind || x.name), hidden = all.length - rows.length;
+  const more = hidden ? `<p class="muted small">Ще ${hidden} пристр. без імені (не BMS). <a href="#" id="bmAll">Показати</a></p>` : "";
+  box.innerHTML = (rows.length ? `<table class="tbl"><tr><th>Пристрій</th><th>MAC</th><th>Сигнал</th><th>Тип</th><th></th></tr>` +
     rows.map((x) => `<tr><td>${esc(x.name || "—")}</td><td><code>${esc(x.mac)}</code></td><td>${esc(x.rssi)} дБм</td>
       <td class="${x.kind ? "ok" : "muted"}">${esc(x.kind || "?")}</td><td><button class="ghost" data-mac="${esc(x.mac)}" data-kind="${esc(x.kind)}">Вибрати</button></td></tr>`).join("") + "</table>"
-    : `<p class="muted">Нічого не знайдено. Увімкніть BMS (у JK — коротко натиснути кнопку) і відключіть її від телефона.</p>`;
+    : `<p class="muted">${all.length ? "BMS не знайдено." : "Нічого не знайдено."} Увімкніть BMS (у JK — коротко натиснути кнопку) і відключіть її від телефона.</p>`) + more;
+  if (hidden) $("bmAll").onclick = (e) => { e.preventDefault(); bmsShowAll = true; renderBmsScan(list); };
   box.querySelectorAll("button[data-mac]").forEach((bt) => bt.onclick = () => {
     $("bmMac").value = bt.dataset.mac;
     if (bt.dataset.kind) $("bmProto").value = bt.dataset.kind.toLowerCase();
