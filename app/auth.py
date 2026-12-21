@@ -63,3 +63,15 @@ def ws_allowed(ws) -> bool:
     # tailscale serve (HTTPS) може передати справжнє ім'я в X-Forwarded-Host; браузер не дає сторонній сторінці його підмінити
     hosts = {ws.headers.get("host", ""), ws.headers.get("x-forwarded-host", "")} - {""}
     return bool(origin_host) and origin_host in hosts
+
+
+def require_auth_or_key(request: Request) -> None:
+    """Сесія веб-інтерфейсу або ключ керування (Authorization: Bearer ...) — для QGroundControl."""
+    from . import config
+    h = request.headers.get("authorization", "")
+    if h.lower().startswith("bearer "):
+        key = config.load().control_key
+        if key and hmac.compare_digest(h[7:].strip().encode(), key.encode()):
+            return
+        raise HTTPException(401, "Невірний ключ керування")
+    require_auth(request)

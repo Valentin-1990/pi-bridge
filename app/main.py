@@ -7,9 +7,9 @@ from fastapi.staticfiles import StaticFiles
 
 import os
 
-from . import audio, auth, config, network, services, tailscale, video
+from . import audio, auth, camctl, config, network, services, tailscale, video
 from .generators import TALK_PATH
-from .models import (AudioSettings, CameraSettings, Login, MavlinkSettings, NetworkSettings, PasswordChange,
+from .models import (AudioSettings, CameraControl, CameraSettings, Login, MavlinkSettings, NetworkSettings, PasswordChange,
                      TailscaleLogin, TailscaleSettings)
 from .scanner import ScanJob
 from .telemetry import Telemetry
@@ -19,6 +19,7 @@ STATIC = Path(__file__).resolve().parent.parent / "static"
 telemetry = Telemetry(config.load().telemetry_port or 14555)
 scan_job = ScanJob()
 authed = [Depends(auth.require_auth)]
+controller = [Depends(auth.require_auth_or_key)]
 
 
 def ts_routes(s) -> list[str]:
@@ -98,7 +99,16 @@ def _network_status(s, ts) -> dict:
 def get_config():
     s = config.load()
     return {"mavlink": s.mavlink.model_dump(), "cameras": s.cameras.model_dump(),
-            "tailscale": s.tailscale.model_dump(), "network": s.network.model_dump(), "audio": s.audio.model_dump()}
+            "tailscale": s.tailscale.model_dump(), "network": s.network.model_dump(), "audio": s.audio.model_dump(),
+            "control_key": s.control_key}
+
+
+@app.post("/api/control-key", dependencies=authed)
+def new_control_key():
+    """Новий ключ керування для QGC; старий перестає діяти."""
+    import secrets
+    s = config.load(); s.control_key = secrets.token_urlsafe(24); config.save(s)
+    return {"control_key": s.control_key}
 
 
 def _result(code: int, out: str):
@@ -148,6 +158,30 @@ def camera_snapshot(name: str):
     if img is None:
         raise HTTPException(503, err)
     return RawResponse(img, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+# ---------------- керування камерою (ONVIF, Hikvision, Dahua, Reolink): день/ніч, підсвітка ----------------
+def _control_target(name: str) -> tuple:
+    c = next((c for c in config.load().cameras.cameras if c.name == name), None)
+    if c is None:
+        raise HTTPException(404, "Камеру не знайдено")
+    if c.type != "rtsp" or not c.control.enabled:
+        raise HTTPException(409, f"Камера {name}: керування камерою вимкнене (вкладка «Камери» у Pi Bridge)")
+    k = c.control
+    try:
+        return camctl.target(k.protocol, c.url, k.port, k.user, k.password)
+    except camctl.ControlError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.get("/api/cameras/{name}/control", dependencies=controller)
+def camera_control_state(name: str):
+    return camctl.state(_control_target(name))
+
+
+@app.post("/api/cameras/{name}/control", dependencies=controller)
+def camera_control(name: str, body: CameraControl):
+    return camctl.apply(_control_target(name), body.daynight, body.ir)
 
 
 # ---------------- звук ----------------

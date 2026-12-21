@@ -222,23 +222,38 @@ function camCard(c = { name: "cam" + ($("camList").children.length + 1), enabled
     <label data-show="csi usb">Висота<input data-k="height" type="number" value="${c.height}"></label>
     <label data-show="csi usb">FPS<input data-k="fps" type="number" value="${c.fps}"></label>
     <label data-show="csi usb">Бітрейт, кбіт/с<input data-k="bitrate_kbps" type="number" value="${c.bitrate_kbps}"></label>
+    <label data-show="rtsp" class="chk"><input type="checkbox" data-k="control.enabled" ${c.control?.enabled ? "checked" : ""}> Керування камерою (день/ніч, підсвітка)</label>
+    <label data-show="rtsp" class="ov">Протокол<select data-k="control.protocol"><option value="auto">Автовизначення</option><option value="hikvision">Hikvision (ISAPI)</option><option value="dahua">Dahua / IMOU / Amcrest (CGI)</option><option value="reolink">Reolink</option><option value="onvif">ONVIF (інші виробники)</option></select></label>
+    <label data-show="rtsp" class="ov">Порт HTTP/ONVIF<input data-k="control.port" type="number" value="${c.control?.port ?? 80}"></label>
+    <label data-show="rtsp" class="ov">Логін<input data-k="control.user" value="${esc(c.control?.user || "")}" placeholder="як у RTSP URL"></label>
+    <label data-show="rtsp" class="ov">Пароль<input data-k="control.password" type="password" value="${esc(c.control?.password || "")}" placeholder="як у RTSP URL"></label>
     <div class="row"><button class="ghost del">Видалити</button></div>
   </div><div>
     <div class="preview"><img class="snap hidden" alt=""><span class="pmsg">…</span></div>
     <div class="vinfo small muted"></div>
     <div class="vwarn small warnTxt"></div>
     <div class="row" style="margin-top:6px"><button class="ghost m-snap seg on">Кадри</button><button class="ghost m-live seg">Живе відео (WebRTC)</button></div>
+    <div class="ctl hidden" style="margin-top:8px">
+      <div class="row">День/ніч: <button class="ghost seg" data-dn="day">☀ День</button><button class="ghost seg" data-dn="night">☾ Ніч</button><button class="ghost seg" data-dn="auto">Авто</button></div>
+      <div class="row" style="margin-top:4px">Підсвітка: <button class="ghost seg" data-ir="On">Увімк.</button><button class="ghost seg" data-ir="Off">Вимк.</button><button class="ghost seg" data-ir="Auto">Авто</button></div>
+      <div class="ctlMsg small muted"></div>
+    </div>
   </div></div>`;
   const q = (k) => d.querySelector(`[data-k="${k}"]`);
-  q("type").value = c.type; q("encoder").value = c.encoder;
+  q("type").value = c.type; q("encoder").value = c.encoder; q("control.protocol").value = c.control?.protocol || "auto";
   d.querySelector(".tpl").onchange = (e) => { if (e.target.value) { q("url").value = e.target.value; q("url").focus(); } };
   if (c.hint_vendor) {  // підставити шаблон за назвою виробника з ONVIF
     const v = c.hint_vendor.toLowerCase();
     const opt = [...d.querySelectorAll(".tpl option")].find((o) => o.value && v.split(" ").some((w) => w.length > 3 && o.textContent.toLowerCase().includes(w)));
     if (opt) { d.querySelector(".tpl").value = opt.value; q("url").value = opt.value; }
   }
-  const upd = () => d.querySelectorAll("[data-show]").forEach((el) => el.classList.toggle("hidden", !el.dataset.show.split(" ").includes(q("type").value)));
-  q("type").onchange = upd; upd();
+  const upd = () => {
+    d.querySelectorAll("[data-show]").forEach((el) => el.classList.toggle("hidden", !el.dataset.show.split(" ").includes(q("type").value)));
+    if (!q("control.enabled").checked) d.querySelectorAll(".ov").forEach((el) => el.classList.add("hidden"));
+  };
+  q("type").onchange = upd; q("control.enabled").onchange = upd; upd();
+  d.querySelectorAll("[data-dn]").forEach((b) => b.onclick = () => camControl(d, { daynight: b.dataset.dn }));
+  d.querySelectorAll("[data-ir]").forEach((b) => b.onclick = () => camControl(d, { ir: b.dataset.ir }));
   d.querySelector(".del").onclick = () => d.remove();
   d.mode = "snap";
   const setMode = (m) => {
@@ -260,7 +275,11 @@ function camCard(c = { name: "cam" + ($("camList").children.length + 1), enabled
   d.querySelector(".m-live").onclick = () => setMode("live");
   d.collect = () => {
     const o = {};
-    d.querySelectorAll("[data-k]").forEach((el) => o[el.dataset.k] = el.type === "checkbox" ? el.checked : el.type === "number" ? +el.value : el.value);
+    d.querySelectorAll("[data-k]").forEach((el) => {
+      const v = el.type === "checkbox" ? el.checked : el.type === "number" ? +el.value : el.value;
+      const [a, b] = el.dataset.k.split(".");
+      if (b) (o[a] ??= {})[b] = v; else o[a] = v;
+    });
     return o;
   };
   $("camList").appendChild(d);
@@ -276,7 +295,45 @@ function showPorts(p) {
   document.querySelectorAll(".p-srt-row").forEach((e) => e.classList.toggle("hidden", !p.srt));
 }
 $("camSave").onclick = () => save("camOut", "/api/config/cameras", { cameras: [...$("camList").children].map((d) => d.collect()), ports: portsBody() })
-  .then(async () => { cfg = await api("GET", "/api/config"); showPorts(cfg.cameras.ports); camStatus(); });
+  .then(async () => {
+    cfg = await api("GET", "/api/config"); showPorts(cfg.cameras.ports); camStatus();
+    [...$("camList").children].forEach((d) => d.ctlLoaded = false); controlCards();
+  });
+
+// ---------- керування камерою через ONVIF ----------
+function showControl(d, r) {
+  const msg = d.querySelector(".ctlMsg");
+  if (!r.ok) { msg.className = "ctlMsg small bad"; msg.textContent = r.error; }
+  else {
+    msg.className = "ctlMsg small muted";
+    const proto = { onvif: "ONVIF", hikvision: "Hikvision ISAPI", dahua: "Dahua CGI", reolink: "Reolink API" }[r.protocol] || r.protocol;
+    msg.textContent = [r.vendor, r.model].filter(Boolean).join(" ") + ` · ${proto}`
+      + (r.daynight_modes.length ? "" : " · день/ніч недоступно")
+      + (r.ir_states.length ? (r.ir ? "" : " · стан підсвітки камера не повідомляє") : " · підсвітка недоступна")
+      + (r.aux_commands.length ? ` · команди камери: ${r.aux_commands.join(", ")}` : "");
+  }
+  d.querySelectorAll("[data-dn]").forEach((b) => { b.disabled = !r.ok || !r.daynight_modes.includes(b.dataset.dn); b.classList.toggle("on", r.daynight === b.dataset.dn); });
+  d.querySelectorAll("[data-ir]").forEach((b) => { b.disabled = !r.ok || !r.ir_states.includes(b.dataset.ir); b.classList.toggle("on", r.ir === b.dataset.ir); });
+}
+async function camControl(d, body) {
+  const name = encodeURIComponent(d.collect().name), msg = d.querySelector(".ctlMsg");
+  msg.className = "ctlMsg small muted"; msg.textContent = body ? "Надсилаю…" : "Зв'язуюся з камерою…";
+  try { showControl(d, await api(body ? "POST" : "GET", `/api/cameras/${name}/control`, body)); }
+  catch (e) { showControl(d, { ok: false, error: e.message }); }
+}
+function controlCards() {
+  [...$("camList").children].forEach((d) => {
+    const c = savedCam(d), box = d.querySelector(".ctl");
+    const on = !!(c && c.type === "rtsp" && c.control?.enabled);
+    box.classList.toggle("hidden", !on);
+    if (on && !d.ctlLoaded) { d.ctlLoaded = true; camControl(d); }
+  });
+}
+$("ckShow").onclick = () => { $("ckKey").type = $("ckKey").type === "password" ? "text" : "password"; };
+$("ckNew").onclick = async () => {
+  if (cfg.control_key && !confirm("Створити новий ключ? Старий у QGroundControl перестане діяти.")) return;
+  const r = await api("POST", "/api/control-key"); cfg.control_key = r.control_key; $("ckKey").value = r.control_key; $("ckKey").type = "text";
+};
 
 // ---------- перегляд камер: кадри через порт веб-інтерфейсу + стан потоку ----------
 const camsVisible = () => !$("tab-cameras").classList.contains("hidden") && !document.hidden;
@@ -324,7 +381,7 @@ async function camStatus() {
   });
 }
 setInterval(camStatus, 3000);
-document.querySelector('#tabs [data-tab="cameras"]').addEventListener("click", () => { camStatus(); runSnapshots(); });
+document.querySelector('#tabs [data-tab="cameras"]').addEventListener("click", () => { camStatus(); runSnapshots(); controlCards(); });
 document.addEventListener("visibilitychange", () => { if (camsVisible()) runSnapshots(); });
 
 // ---------- Звук ----------
@@ -559,7 +616,8 @@ function renderDevices(devs) {
     document.querySelector('#tabs [data-tab="cameras"]').click();
     camCard({ name: nextName("cam", '#camList [data-k="name"]'), enabled: true, type: "rtsp", url: `rtsp://${d.ip}:${port}/`,
       width: 1280, height: 720, fps: 30, bitrate_kbps: 2000, csi_id: 0, device: "/dev/video0", encoder: "h264_v4l2m2m",
-      hint_ip: d.ip, hint_port: port, hint_vendor: `${d.name || ""} ${d.model || ""}` });
+      hint_ip: d.ip, hint_port: port, hint_vendor: `${d.name || ""} ${d.model || ""}`,
+      control: { enabled: !!d.onvif, protocol: "auto", port: +((d.onvif_url || "").match(/^https?:\/\/[^/:]+:(\d+)/) || [0, 80])[1], user: "", password: "" } });
     $("camOut").classList.remove("hidden"); $("camOut").className = "log small warn";
     $("camOut").textContent = "Камеру додано. Перевірте RTSP URL (є шаблони для популярних виробників), впишіть пароль і натисніть «Зберегти».";
   });
@@ -640,6 +698,7 @@ async function loadConfig() {
   $("mvEps").innerHTML = ""; m.gcs_endpoints.forEach(epRow);
   $("camList").innerHTML = ""; cfg.cameras.cameras.forEach(camCard);
   showPorts(cfg.cameras.ports);
+  $("ckKey").value = cfg.control_key || "";
   $("alRows").innerHTML = ""; cfg.network.aliases.forEach(alRow); alEmpty();
   loadInterfaces().catch(() => {});
   const t = cfg.tailscale;

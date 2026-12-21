@@ -86,6 +86,14 @@
     <button id="camSave">Зберегти і перезапустити MediaMTX</button>
     <pre id="camOut" class="log small hidden"></pre>
     <div class="card">
+      <h3>Ключ керування для QGroundControl</h3>
+      <p class="muted">З цим ключем QGroundControl (збірка qgc-custom) перемикає день/ніч і підсвітку камер
+        без входу у веб-інтерфейс. Впишіть його в налаштуваннях камери в QGC (поле «Ключ Pi Bridge»).
+        Новий ключ скасовує старий.</p>
+      <div class="row"><input id="ckKey" type="password" readonly style="flex:1;min-width:220px" placeholder="ще не створено">
+        <button class="ghost" id="ckShow">Показати</button><button class="ghost" id="ckNew">Створити новий</button></div>
+    </div>
+    <div class="card">
       <h3>Порти відеосервера (MediaMTX)</h3>
       <p class="muted">Змініть, якщо на Pi вже працює інша програма з такими самими портами (інший відеосервер тощо).
         Перед збереженням Pi перевіряє, чи порти вільні.</p>

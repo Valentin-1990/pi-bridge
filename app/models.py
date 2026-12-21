@@ -71,6 +71,15 @@ class MavlinkSettings(BaseModel):
         return self
 
 
+class CameraControlSettings(BaseModel):
+    """Керування IP-камерою: день/ніч, ІЧ-підсвітка. Адреса — з RTSP URL."""
+    enabled: bool = False
+    protocol: Literal["auto", "onvif", "hikvision", "dahua", "reolink"] = "auto"
+    port: int = Field(80, ge=1, le=65535)                         # HTTP/ONVIF-порт камери
+    user: str = Field("", pattern=r"^[^\s<>&\"']{0,64}$")       # порожньо — з RTSP URL
+    password: str = Field("", pattern=r"^[^\r\n]{0,128}$")      # порожньо — з RTSP URL
+
+
 class Camera(BaseModel):
     name: str = Field(pattern=NAME)
     enabled: bool = True
@@ -83,6 +92,7 @@ class Camera(BaseModel):
     fps: int = Field(30, ge=1, le=120)
     bitrate_kbps: int = Field(2000, ge=100, le=20000)
     encoder: Literal["libx264", "h264_v4l2m2m"] = "h264_v4l2m2m"
+    control: CameraControlSettings = Field(default_factory=CameraControlSettings)
 
     @field_validator("url")
     @classmethod
@@ -191,6 +201,11 @@ class AudioSettings(BaseModel):
     talk_from_lan: bool = False      # те саме з локальних мереж (10/8, 172.16/12, 192.168/16)
 
 
+class CameraControl(BaseModel):
+    daynight: Optional[Literal["day", "night", "auto"]] = None
+    ir: Optional[Literal["On", "Off", "Auto"]] = None
+
+
 class PasswordChange(BaseModel):
     old_password: str
     new_password: str = Field(min_length=8, max_length=128)
@@ -209,4 +224,5 @@ class Settings(BaseModel):
     network: NetworkSettings = Field(default_factory=NetworkSettings)
     audio: AudioSettings = Field(default_factory=AudioSettings)
     password_hash: str = ""
+    control_key: str = ""   # ключ для QGC: керування камерами без входу у веб-інтерфейс
     telemetry_port: Optional[int] = 14555
