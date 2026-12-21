@@ -196,6 +196,8 @@ class AudioSettings(BaseModel):
     """USB-звукова карта на Pi: динаміки для голосу з НС."""
     enabled: bool = False
     card: str = Field("", pattern=r"^[A-Za-z0-9_]{0,32}$")   # ALSA id карти, напр. "Device"
+    mic_card: str = Field("", pattern=r"^[A-Za-z0-9_]{0,32}$")  # карта з мікрофоном (потік mic); порожньо — немає
+    mic_gain: int = Field(100, ge=0, le=100)
     volume: int = Field(80, ge=0, le=100)
     talk_from_tailnet: bool = True   # дозволити надсилати звук у динаміки з пристроїв Tailscale (QGC, ffmpeg, OBS)
     talk_from_lan: bool = False      # те саме з локальних мереж (10/8, 172.16/12, 192.168/16)

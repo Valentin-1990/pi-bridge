@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 import os
 
 from . import audio, auth, camctl, config, network, services, tailscale, video
-from .generators import TALK_PATH
+from .generators import MIC_PATH, TALK_PATH
 from .models import (AudioSettings, CameraControl, CameraSettings, Login, MavlinkSettings, NetworkSettings, PasswordChange,
                      TailscaleLogin, TailscaleSettings)
 from .scanner import ScanJob
@@ -128,6 +128,8 @@ def put_cameras(body: CameraSettings):
         raise HTTPException(422, "Назви камер мають бути унікальні")
     if TALK_PATH in names:
         raise HTTPException(422, f"Назва «{TALK_PATH}» зарезервована для голосу в динаміки")
+    if MIC_PATH in names:
+        raise HTTPException(422, f"Назва «{MIC_PATH}» зарезервована для мікрофона USB-карти Pi")
     for c in body.cameras:
         if c.type == "rtsp" and not c.url:
             raise HTTPException(422, f"Камера {c.name}: вкажіть RTSP URL")
@@ -189,17 +191,19 @@ def camera_control(name: str, body: CameraControl):
 def audio_state():
     a = config.load().audio
     return {"cards": audio.cards(), "volume_now": audio.get_volume(a.card) if a.card else None,
-            "problem": audio.ready(a), "talk_path": TALK_PATH}
+            "problem": audio.ready(a), "talk_path": TALK_PATH, "mic_path": MIC_PATH}
 
 
 @app.put("/api/config/audio", dependencies=authed)
 def put_audio(body: AudioSettings):
-    if body.enabled and not body.card:
+    if body.enabled and not (body.card or body.mic_card):
         raise HTTPException(422, "Виберіть звукову карту")
     s = config.load(); s.audio = body; config.save(s)
     log = []
     if body.enabled and body.card:
         log.append(audio.set_volume(body.card, body.volume))
+    if body.enabled and body.mic_card:
+        log.append(audio.set_mic_gain(body.mic_card, body.mic_gain))
     log.append(services.apply("mediamtx", s))  # потік talk і права на нього
     return _result(max(c for c, _ in log), "\n".join(o for _, o in log if o))
 
@@ -216,7 +220,8 @@ def audio_test():
 @app.get("/api/audio/listen/{name}", dependencies=authed)
 def audio_listen(name: str):
     s = config.load()
-    if name not in {c.name for c in s.cameras.cameras if c.enabled}:
+    mic = name == MIC_PATH and s.audio.enabled and s.audio.mic_card
+    if not mic and name not in {c.name for c in s.cameras.cameras if c.enabled}:
         raise HTTPException(404, "Камеру не збережено або вимкнено")
     return StreamingResponse(audio.listen_mp3(s.cameras.ports.rtsp, name), media_type="audio/mpeg",
                              headers={"Cache-Control": "no-store"})

@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 
 from .config import DRY_RUN
-from .generators import TALK_PATH
+from .generators import MIC_PATH, TALK_PATH
 from .models import AudioSettings
 from .services import _run
 
@@ -32,8 +32,10 @@ def cards() -> list[dict]:
             return []
     res = []
     for m in re.finditer(r"^\s*(\d+) \[(\S+)\s*\]: (.+?) - (.*)$", text, re.M):
-        res.append({"index": int(m.group(1)), "id": m.group(2), "driver": m.group(3),
-                    "name": m.group(4).strip(), "usb": m.group(3).strip() == "USB-Audio"})
+        idx = int(m.group(1))
+        capture = (DRY_RUN and m.group(3).strip() == "USB-Audio") or any(Path(f"/proc/asound/card{idx}").glob("pcm*c"))
+        res.append({"index": idx, "id": m.group(2), "driver": m.group(3),
+                    "name": m.group(4).strip(), "usb": m.group(3).strip() == "USB-Audio", "capture": capture})
     return res
 
 
@@ -56,6 +58,22 @@ def set_volume(card: str, volume: int) -> tuple[int, str]:
     if code == 0:
         _run(["alsactl", "store"], 5)  # щоб гучність пережила перезавантаження
         return 0, f"Гучність {card}/{ctl}: {volume}%"
+    return code, out
+
+
+def set_mic_gain(card: str, gain: int) -> tuple[int, str]:
+    """Чутливість мікрофона карти (регулятор запису: Mic/Capture)."""
+    if DRY_RUN:
+        return 0, f"[dry-run] мікрофон {card}: {gain}%"
+    code, out = _run(["amixer", "-c", card, "scontrols"], 5)
+    names = re.findall(r"Simple mixer control '([^']+)'", out) if code == 0 else []
+    ctl = next((n for n in ("Mic", "Capture", "Mic Capture") if n in names), None)
+    if not ctl:
+        return 0, f"У карти {card} немає регулятора мікрофона"
+    code, out = _run(["amixer", "-c", card, "-M", "sset", ctl, f"{gain}%", "cap"], 5)
+    if code == 0:
+        _run(["alsactl", "store"], 5)
+        return 0, f"Мікрофон {card}/{ctl}: {gain}%"
     return code, out
 
 
@@ -94,7 +112,8 @@ def test_tone(card: str) -> tuple[int, str]:
 async def listen_mp3(rtsp_port: int, name: str):
     """Звук камери як потік MP3 (для тегу <audio>). ffmpeg зупиняється, щойно браузер відключився."""
     if DRY_RUN:
-        args = ["-re", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000,volume=0.2"]
+        freq = 660 if name == MIC_PATH else 440
+        args = ["-re", "-f", "lavfi", "-i", f"sine=frequency={freq}:sample_rate=16000,volume=0.2"]
     else:
         args = ["-rtsp_transport", "tcp", "-i", f"rtsp://127.0.0.1:{rtsp_port}/{name}"]
     proc = await asyncio.create_subprocess_exec(

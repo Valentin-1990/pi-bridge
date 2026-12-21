@@ -122,11 +122,13 @@
   <!-- ЗВУК -->
   <section id="tab-audio" class="hidden">
     <div class="card">
-      <h3>Звукова карта Pi (динаміки)</h3>
+      <h3>Звукова карта Pi (динаміки і мікрофон)</h3>
       <div class="form">
         <label class="chk"><input type="checkbox" id="auOn"> Увімкнути звук на Pi</label>
         <label>Карта<select id="auCard"></select></label>
         <label><span>Гучність: <b id="auVolTxt">80</b>%</span><input type="range" id="auVol" min="0" max="100" step="5"></label>
+        <label>Мікрофон Pi (USB-карта)<select id="auMic"></select></label>
+        <label><span>Чутливість мікрофона: <b id="auGainTxt">100</b>%</span><input type="range" id="auGain" min="0" max="100" step="5"></label>
         <label class="chk"><input type="checkbox" id="auTs"> Дозволити говорити в динаміки з пристроїв Tailscale (QGC, ffmpeg, OBS на НС)</label>
         <label class="chk"><input type="checkbox" id="auLan"> Дозволити говорити в динаміки з локальної мережі (192.168.x, 10.x, 172.16–31.x)</label>
       </div>
@@ -145,9 +147,11 @@
       <div id="pttMsg" class="small muted"></div>
     </div>
     <div class="card">
-      <h3>Слухати мікрофон камери</h3>
-      <p class="muted">Звук іде з потоку камери (увімкніть аудіо в налаштуваннях самої IP-камери: Аудіо/Audio, кодек AAC або G.711).
-        Те саме вміє збірка qgc-custom (кнопка 🔈 у віконці камери); звичайний QGroundControl звук не відтворює.</p>
+      <h3>Слухати: мікрофон камери або мікрофон Pi</h3>
+      <p class="muted">Мікрофон камери — звук із її потоку (увімкніть аудіо в налаштуваннях самої IP-камери: Аудіо/Audio, кодек AAC або G.711).
+        Мікрофон Pi — USB-карта, вибрана вище (потік <code>mic</code>, записується лише поки хтось слухає).
+        Те саме вміє збірка qgc-custom: кнопка 🔈, а джерело звуку вибирається в налаштуваннях камери в QGC (Sound from);
+        звичайний QGroundControl звук не відтворює.</p>
       <div id="auCams"></div>
     </div>
     <div class="card">

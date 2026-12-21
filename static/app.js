@@ -392,6 +392,11 @@ async function loadAudio() {
   if (a.card && !st.cards.some((c) => c.id === a.card)) opts.unshift(`<option value="${esc(a.card)}">${esc(a.card)} — не підключена!</option>`);
   sel.innerHTML = opts.join("") || `<option value="">звукових карт не знайдено</option>`;
   sel.value = a.card || (st.cards.find((c) => c.usb) || st.cards[0] || {}).id || "";
+  const mics = st.cards.filter((c) => c.capture).map((c) => `<option value="${esc(c.id)}">${esc(c.id)} — ${esc(c.name)}${c.usb ? " (USB)" : ""}</option>`);
+  if (a.mic_card && !st.cards.some((c) => c.id === a.mic_card && c.capture)) mics.unshift(`<option value="${esc(a.mic_card)}">${esc(a.mic_card)} — не підключена!</option>`);
+  $("auMic").innerHTML = `<option value="">— не використовувати —</option>` + mics.join("");
+  $("auMic").value = a.mic_card || "";
+  $("auGain").value = a.mic_gain ?? 100; $("auGainTxt").textContent = $("auGain").value;
   $("auOn").checked = a.enabled; $("auTs").checked = a.talk_from_tailnet; $("auLan").checked = a.talk_from_lan;
   $("auVol").value = st.volume_now ?? a.volume; $("auVolTxt").textContent = $("auVol").value;
   $("auProblem").textContent = a.enabled ? (st.problem || "") : "";
@@ -406,8 +411,10 @@ async function loadAudio() {
   renderListen();
 }
 $("auVol").oninput = () => $("auVolTxt").textContent = $("auVol").value;
+$("auGain").oninput = () => $("auGainTxt").textContent = $("auGain").value;
 $("auSave").onclick = () => save("auOut", "/api/config/audio", { enabled: $("auOn").checked, card: $("auCard").value,
-  volume: +$("auVol").value, talk_from_tailnet: $("auTs").checked, talk_from_lan: $("auLan").checked })
+  volume: +$("auVol").value, mic_card: $("auMic").value, mic_gain: +$("auGain").value,
+  talk_from_tailnet: $("auTs").checked, talk_from_lan: $("auLan").checked })
   .then(async () => { cfg = await api("GET", "/api/config"); loadAudio(); });
 $("auTest").onclick = async () => {
   const out = $("auOut"); out.classList.remove("hidden"); out.className = "log small"; out.textContent = "Грає тестовий сигнал…";
@@ -420,13 +427,16 @@ async function renderListen() {
   const cams = cfg.cameras.cameras.filter((c) => c.enabled);
   const box = $("auCams");
   if (box.querySelector("audio")) return;  // не перемальовувати, поки щось грає
-  box.innerHTML = cams.map((c) => {
+  const micRow = cfg.audio.enabled && cfg.audio.mic_card
+    ? `<div class="aurow"><b>Мікрофон Pi</b> <span class="small ok">USB-карта ${esc(cfg.audio.mic_card)}</span>
+      <button class="ghost" data-listen="mic">▶ Слухати</button></div>` : "";
+  box.innerHTML = micRow + cams.map((c) => {
     const x = camAudio[c.name] || {};
     const info = !x.available ? `<span class="bad">потоку немає</span>` : x.audio ? `<span class="ok">звук: ${esc(x.audio)}</span>`
       : `<span class="warnTxt">у потоці немає звуку — увімкніть аудіо в налаштуваннях камери</span>`;
     return `<div class="aurow"><b>${esc(c.name)}</b> <span class="small">${info}</span>
       <button class="ghost" data-listen="${esc(c.name)}" ${x.audio ? "" : "disabled"}>▶ Слухати</button></div>`;
-  }).join("") || `<p class="muted">Камер не додано.</p>`;
+  }).join("") || (micRow ? "" : `<p class="muted">Камер не додано.</p>`);
   box.querySelectorAll("[data-listen]").forEach((b) => b.onclick = () => {
     const name = b.dataset.listen, row = b.parentElement, old = row.querySelector("audio");
     if (old) { old.stopListen(); b.textContent = "▶ Слухати"; return; }

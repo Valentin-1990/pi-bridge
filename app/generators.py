@@ -89,12 +89,20 @@ def mediamtx_conf(s: Settings) -> str:
                 f"-i rtsp://localhost:$RTSP_PORT/$MTX_PATH -vn -af aresample=async=1 "
                 f"-f alsa plughw:CARD={a.card},DEV=0")
         out += [f"  {TALK_PATH}:", "    source: publisher", f"    runOnReady: {_q(play)}", "    runOnReadyRestart: yes"]
-    if not cams and not (a.enabled and a.card):
+    if a.enabled and a.mic_card:
+        # Мікрофон USB-карти Pi → потік mic (Opus). Записує лише, поки хтось слухає.
+        rec = (f"ffmpeg -nostdin -loglevel error -f alsa -ac 1 -ar 48000 -i plughw:CARD={a.mic_card},DEV=0 "
+               f"-c:a libopus -b:a 48k -application voip -frame_duration 20 "
+               f"-f rtsp -rtsp_transport tcp rtsp://localhost:$RTSP_PORT/$MTX_PATH")
+        out += [f"  {MIC_PATH}:", "    source: publisher", f"    runOnDemand: {_q(rec)}",
+                "    runOnDemandRestart: yes", "    runOnDemandStartTimeout: 10s", "    runOnDemandCloseAfter: 5s"]
+    if not cams and not (a.enabled and (a.card or a.mic_card)):
         out += ["  all_others:"]
     return "\n".join(out) + "\n"
 
 
 TALK_PATH = "talk"
+MIC_PATH = "mic"
 
 
 def _auth(s: Settings) -> list[str]:
